@@ -1,13 +1,13 @@
 # Ist-Prozess Bestellung bis Zahlung (manuell)
 
-Notation: BPMN 2.0 · Schlauchservice Baumann GmbH und Lieferant
+Notation: BPMN 2.0 · Besteller (KMU) und Lieferant
 
 ## Beteiligte
 
 | Pool | Rolle |
 |---|---|
-| Lieferant (z. B. Festo, Heizmann, SFS, Schwarz Stahl, Forrer, mcc) | bestätigt, liefert, verrechnet |
-| Schlauchservice Baumann | bestellt, prüft Wareneingang (Lager), prüft und bezahlt Rechnung |
+| Lieferant (in der Stichprobe 6 Lieferanten, anonymisiert A–F) | bestätigt, liefert, verrechnet |
+| Besteller | bestellt, prüft Wareneingang (Lager), prüft und bezahlt Rechnung |
 
 ## Ablauf Lieferant
 
@@ -22,7 +22,7 @@ Notation: BPMN 2.0 · Schlauchservice Baumann GmbH und Lieferant
 | G2 | XOR (Zusammenführung) | – | L5 |
 | L5 | Ende (Nachricht) | Rechnung versendet | – |
 
-## Ablauf Schlauchservice
+## Ablauf Besteller
 
 | ID | Typ | Beschriftung | Weiter zu |
 |---|---|---|---|
