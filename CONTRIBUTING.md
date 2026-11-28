@@ -13,17 +13,27 @@
 
 | German | Code |
 |---|---|
+| Bestellung | `PurchaseOrder` |
+| Bestellnummer | `order_number` |
+| Auftragsbestätigung (AB) | `OrderConfirmation` |
+| Änderungs-AB | `is_change` |
 | Rechnung | `Invoice` |
-| Rechnungsnummer / -datum | `invoice_number` / `invoice_date` |
-| Warenwert | `goods_value` |
-| Eigenmasse (Netto) | `net_mass` |
-| Bruttogewicht | `gross_mass` |
-| Artikel | `InvoiceItem` |
-| GE EAN | `trade_unit_gtin` |
-| Sorte | `Variant` |
-| Karton | `cartons` |
-| Tarifnummer | `tariff_number` |
-| Zollposition | `CustomsPosition` |
+| Sammelrechnung | collective invoice (`Invoice.is_collective`) |
+| Lieferblock | `DeliveryBlock` |
+| Lieferschein / -nummer | `DeliveryNote` / `delivery_note_number` |
+| Lieferant / Lieferantennummer | `Supplier` / `supplier_number` |
+| Kundennummer (beim Lieferanten) | `customer_number` |
+| Position / «Ihre Position» | `position` / `order_position` |
+| Lieferanten-Artikelnummer | `supplier_article_number` |
+| Eigene Artikelnummer | `own_article_number` |
+| Menge / Einheit | `quantity` / `unit` |
+| Preiseinheit (z.B. /100 Stk) | `price_unit` |
+| Rabatt | `discount_percent` (Zeile) / `LineType.DISCOUNT` (Rabattzeile) |
+| Nebenkosten (Porto, Fracht, Verpackung, Zuschlag) | `LineType.CHARGE` |
+| Nettobetrag / Nettototal | `net_amount` / `net_total` |
+| MwSt | `vat_rate` / `vat_amount` |
+| Fehler / Hinweis | `Severity.ERROR` / `Severity.NOTICE` |
+| Befund | `Finding` |
 
 ## Git workflow
 
@@ -32,4 +42,4 @@
 3. Commit, then `git push -u origin feature/<topic>`
 4. Open a pull request – the other person reviews before merging into `main`.
 
-Never commit real documents or master data (`data/private/`, `*.xlsx`).
+Never commit real supplier documents (`data/private/`, `*.xlsx`).
