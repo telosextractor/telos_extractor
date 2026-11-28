@@ -42,6 +42,14 @@ def main() -> None:
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     p.add_argument("--llm", help="Ollama model")
 
+    p = sub.add_parser("eval-extraction", help="measure LLM extraction against ground truth")
+    p.add_argument("--llm", help="Ollama model, default $TELOS_MODEL or qwen3:30b-a3b")
+    p.add_argument("--gt", type=Path, default=Path("data/private/ground_truth"))
+    p.add_argument("--docs", type=Path, default=Path("data/private"))
+    p.add_argument("--only", help="only files whose name contains this text")
+
+    sub.add_parser("eval-compare", help="compare all saved extraction evaluations")
+
     p = sub.add_parser("label", help="confirm type and supplier of a PDF, then retrain")
     p.add_argument("file", type=Path)
     p.add_argument("document_type", choices=["purchase_order", "order_confirmation", "invoice", "delivery_note"])
@@ -121,6 +129,40 @@ def main() -> None:
             for f in match_confirmation(ab, orders[number]) if number in orders else []:
                 print(f"  [AB {number}] {f.code}: {describe(f)}")
         print(render(match_invoice(invoice, MatchContext(orders=orders, confirmations=confirmations))))
+
+    elif args.command == "eval-extraction":
+        import time
+        from telos.evaluation import render_summary, save, score_document, score_failure, summarize
+        from telos.extraction.llm_extractor import LLMExtractor
+        from telos.extraction.text import extract_text
+        from telos.models import DocumentType
+
+        extractor = LLMExtractor(model=args.llm)
+        scores = []
+        for gt_file in sorted(args.gt.glob("*.json")):
+            if args.only and args.only.lower() not in gt_file.name.lower():
+                continue
+            gt = json.loads(gt_file.read_text(encoding="utf-8"))
+            pdf = next(p for p in args.docs.iterdir() if p.stem == gt_file.stem)
+            text = extract_text(pdf)
+            started = time.monotonic()
+            try:
+                doc = extractor.extract(text, DocumentType(gt["document_type"]), "eval", pdf.name,
+                                        cache_dir=DEFAULT_CACHE)
+            except Exception as error:          # timeout, invalid JSON, schema violation
+                logging.getLogger("telos").warning("EXTRACTION_FAILED %s %s", pdf.name, type(error).__name__)
+                scores.append(score_failure(gt, pdf.name, type(error).__name__, time.monotonic() - started))
+                continue
+            seconds = time.monotonic() - started
+            scores.append(score_document(doc, gt, pdf.name, None if seconds < 1 else seconds))
+        summary = summarize(scores, extractor.model)
+        save(summary, Path("data/private/eval") / f"{extractor.model.replace(':', '_')}.json")
+        print(render_summary(summary))
+
+    elif args.command == "eval-compare":
+        from telos.evaluation import render_comparison
+        files = sorted(Path("data/private/eval").glob("*.json"))
+        print(render_comparison([json.loads(f.read_text(encoding="utf-8")) for f in files]))
 
     elif args.command == "label":
         from telos.extraction.training import add_label, load_dataset, train

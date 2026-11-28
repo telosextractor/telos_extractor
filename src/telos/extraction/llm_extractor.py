@@ -16,6 +16,8 @@ Configuration (environment):
   TELOS_CHUNK_CHARS  characters per LLM call in the fallback, default 6000
   TELOS_PARALLEL     parallel LLM calls, default 1 (needs OLLAMA_NUM_PARALLEL
                      on the server)
+  TELOS_LLM_TIMEOUT  seconds per LLM call, default 300
+  TELOS_MAX_TOKENS   maximum answer length per call, default 8192
 """
 
 import hashlib
@@ -44,13 +46,15 @@ DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:30b-a3b"
 CHUNK_CHARS = int(os.environ.get("TELOS_CHUNK_CHARS", 6_000))
 PARALLEL = int(os.environ.get("TELOS_PARALLEL", 1))
+TIMEOUT = int(os.environ.get("TELOS_LLM_TIMEOUT", 300))       # seconds per call
+MAX_TOKENS = int(os.environ.get("TELOS_MAX_TOKENS", 8192))     # stops runaway answers
 # Knowledge: format of our own purchase order numbers (e.g. 2601576)
 ORDER_NUMBER_PATTERN = re.compile(os.environ.get("TELOS_ORDER_PATTERN", r"^\d{7}$"))
 # Knowledge: labels suppliers put before our order number; the rule beats the LLM
 ORDER_REFERENCE = re.compile(
     r"(Ihre Bestellung|Ihre Referenz|Ihre Bestell-?Nr|Bestell-?Nr|Bestellnr|Ihr Beleg|I/Bestell-Nr)"
     r"[\s\S]{0,40}?\b(\d{7})\b")
-CACHE_VERSION = 2   # bump when prompt or schema change, invalidates cached answers
+CACHE_VERSION = 3   # bump when prompt or schema change, invalidates cached answers
 
 
 def order_reference(text: str) -> str | None:
@@ -113,7 +117,12 @@ RULES = """Regeln:
 - line_type: "article" für Waren, "charge" für Porto, Fracht, Verpackung,
   Zuschläge, "discount" für Rabattzeilen mit negativem Betrag.
 - price_unit: 100 wenn der Preis «pro 100 Stück» gilt, sonst 1.
-- quantity bei «bestellt / geliefert»: die gelieferte (verrechnete) Menge.
+- quantity bei «bestellt / geliefert» (z.B. «12/10 Stk»): die gelieferte,
+  verrechnete Menge (hier 10).
+- Positionsnummern (10, 20, 30 … oder 0010, 0020 …) sind weder Menge noch
+  Artikelnummer.
+- Eine einzelne Ziffer nach dem Zeilenbetrag ist ein Steuercode, keine Menge.
+- net_amount ist der gedruckte Zeilenbetrag. Nie selbst ausrechnen.
 - order_position: referenzierte Bestellposition («Ihre Position 3» -> "3").
 - supplier_article_number: nur die Artikel- bzw. Material-Nummer, ohne
   Bezeichnung, Preis oder Einheit. Weitere Nummern derselben Zeile
@@ -176,10 +185,10 @@ def _ollama_chat(prompt: str, model: str, host: str, schema: dict) -> str:
         "format": schema,
         "stream": False,
         "think": False,
-        "options": {"temperature": 0, "num_ctx": 16384},
+        "options": {"temperature": 0, "num_ctx": 16384, "num_predict": MAX_TOKENS},
     }).encode()
     request = urllib.request.Request(f"{host}/api/chat", body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=600) as response:
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return json.loads(response.read())["message"]["content"]
 
 
@@ -268,7 +277,11 @@ class LLMExtractor:
             if cache is not None:
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(raw.model_dump_json(indent=1), encoding="utf-8")
-        return to_document(add_alternative_numbers(clean(raw), text), doc_type, supplier, source_file)
+        enriched = clean(raw)
+        for rule in (reconcile_totals, fill_missing_references, add_alternative_numbers):
+            enriched = rule(enriched, text)
+        enriched = reconcile_quantities(enriched)
+        return to_document(enriched, doc_type, supplier, source_file)
 
 
 TOTAL_WORDS = re.compile(r"^\s*(total|gesamt|summe|subtotal|zwischensumme|übertrag)\b", re.IGNORECASE)
@@ -287,6 +300,14 @@ def clean(e: ExtractedDocument) -> ExtractedDocument:
             and round(line.net_amount, 2) in totals
         return not (is_total or TOTAL_WORDS.search(line.description))
 
+    def kind(line: ExtractedLine) -> ExtractedLine:
+        if line.line_type is LineType.CHARGE and line.net_amount < 0:
+            return line.model_copy(update={"line_type": LineType.DISCOUNT})
+        return line
+
+    e = e.model_copy(update={
+        "charges": [kind(l) for l in e.charges],
+        "blocks": [b.model_copy(update={"lines": [kind(l) for l in b.lines]}) for b in e.blocks]})
     charges = [l for l in e.charges if keep(l)]
     charge_keys = {(l.description.strip().lower(), round(l.net_amount, 2)) for l in charges}
     blocks = []
@@ -300,10 +321,8 @@ def clean(e: ExtractedDocument) -> ExtractedDocument:
         blocks.append(b.model_copy(update={"lines": lines, "order_number": order_number}))
 
     net_total = e.net_total
-    if e.gross_total is not None and e.vat_amount is not None:
-        from_gross = round(e.gross_total - e.vat_amount, 2)
-        if net_total is None or abs(net_total - from_gross) > 0.05:
-            net_total = from_gross          # gross and VAT are printed explicitly
+    if net_total is None and e.gross_total is not None and e.vat_amount is not None:
+        net_total = round(e.gross_total - e.vat_amount, 2)
     order_number = e.order_number
     if order_number and not ORDER_NUMBER_PATTERN.match(order_number.strip()):
         order_number = None
@@ -313,6 +332,60 @@ def clean(e: ExtractedDocument) -> ExtractedDocument:
 
 NUMBER_TOKEN = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9\-./]{3,}$")
 NOT_A_NUMBER = re.compile(r"^(\d{1,2}\.\d{1,2}\.\d{2,4}|[\d']+[.,]\d{1,2}%?|\d+%)$")
+
+
+def _printed(amount: float, text: str) -> bool:
+    plain = f"{amount:.2f}"
+    whole, cents = plain.split(".")
+    grouped = f"{int(whole):,}".replace(",", "'")
+    variants = {plain, f"{whole},{cents}", f"{grouped}.{cents}", f"{grouped.replace(chr(39), '’')}.{cents}"}
+    return any(v in text for v in variants)
+
+
+def reconcile_quantities(e: ExtractedDocument) -> ExtractedDocument:
+    """Rule: quantity = amount / (price × (1 − discount) / price unit). If the
+    implied quantity is a whole number and differs from the extracted one, the
+    LLM read the wrong column (e.g. a tax code «1» instead of «10»)."""
+    def fix(line: ExtractedLine) -> ExtractedLine:
+        if not line.unit_price or not line.net_amount or line.line_type is not LineType.ARTICLE:
+            return line
+        factor = (1 - (line.discount_percent or 0) / 100) / (line.price_unit or 1)
+        if factor <= 0:
+            return line
+        implied = line.net_amount / (line.unit_price * factor)
+        whole = round(implied)
+        if whole > 0 and abs(implied - whole) <= 0.02 * max(1, whole) and line.quantity != whole:
+            return line.model_copy(update={"quantity": float(whole)})
+        return line
+
+    return e.model_copy(update={
+        "blocks": [b.model_copy(update={"lines": [fix(l) for l in b.lines]}) for b in e.blocks]})
+
+
+def fill_missing_references(e: ExtractedDocument, text: str) -> ExtractedDocument:
+    """Rule: if the whole document names exactly one order number (e.g. in the
+    header, SFS), every block without its own reference belongs to it."""
+    references = {m.group(2) for m in ORDER_REFERENCE.finditer(text)}
+    if len(references) != 1:
+        return e
+    (reference,) = references
+    return e.model_copy(update={
+        "order_number": e.order_number or reference,
+        "blocks": [b if b.order_number else b.model_copy(update={"order_number": reference})
+                   for b in e.blocks]})
+
+
+def reconcile_totals(e: ExtractedDocument, text: str) -> ExtractedDocument:
+    """Rule: if net + VAT ≠ gross and gross − VAT is printed on the document,
+    the LLM took the wrong net figure (e.g. goods value instead of subtotal).
+    If gross − VAT is not printed, the document itself is inconsistent:
+    keep the LLM value, the rule DOCUMENT_TOTAL_INCONSISTENT reports it."""
+    if None in (e.net_total, e.vat_amount, e.gross_total):
+        return e
+    from_gross = round(e.gross_total - e.vat_amount, 2)
+    if abs(e.net_total - from_gross) > 0.05 and _printed(from_gross, text):
+        return e.model_copy(update={"net_total": from_gross})
+    return e
 
 
 def add_alternative_numbers(e: ExtractedDocument, text: str) -> ExtractedDocument:

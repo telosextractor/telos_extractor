@@ -79,10 +79,13 @@ def test_clean_removes_vat_line_duplicate_charge_and_fixes_net_total():
         "blocks": [{"order_number": "A", "delivery_note_number": "L", "delivery_date": None,
                     "lines": [article, porto, vat]}],
         "charges": [porto, vat], "net_total": 148, "vat_amount": 13.55, "gross_total": 181.05})
+    from telos.extraction.llm_extractor import reconcile_totals
     e = clean(raw)
     assert [l.description for l in e.blocks[0].lines] == ["Kabel"]
     assert [l.description for l in e.charges] == ["Porto"]
-    assert e.net_total == 167.5
+    assert reconcile_totals(e, "Subtotal 167.50\nTotal CHF 181.05").net_total == 167.5
+    # inconsistent document (Forrer AB): gross − VAT is not printed → keep
+    assert reconcile_totals(e, "Total Warenwert 148.00\nTotal CHF 181.05").net_total == 148
 
 
 def test_split_blocks_uses_most_frequent_anchor():
@@ -141,3 +144,38 @@ def test_alternative_numbers_from_same_text_line():
         "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
     line = add_alternative_numbers(raw, text).blocks[0].lines[0]
     assert line.alternative_numbers == ["3040387"]
+
+
+def test_quantity_is_repaired_from_amount_and_price():
+    # Heizmann: «12/10 Stk 22.90 40% 137.40 1» – the LLM took the tax code 1 as quantity
+    from telos.extraction.llm_extractor import ExtractedDocument, reconcile_quantities
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": None, "currency": None, "order_number": None,
+        "blocks": [{"order_number": None, "delivery_note_number": None, "delivery_date": None, "lines": [
+            {"line_type": "article", "order_position": None, "supplier_article_number": "735997",
+             "description": "x", "quantity": 1, "unit": "Stk", "unit_price": 22.90, "price_unit": 1,
+             "discount_percent": 40, "net_amount": 137.40}]}],
+        "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
+    assert reconcile_quantities(raw).blocks[0].lines[0].quantity == 10
+
+
+def test_single_document_reference_fills_blocks():
+    # SFS: «Ihre Bestellung 2600570» only in the header, two delivery blocks
+    from telos.extraction.llm_extractor import ExtractedDocument, fill_missing_references
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": None, "currency": None, "order_number": None,
+        "blocks": [{"order_number": None, "delivery_note_number": n, "delivery_date": None, "lines": []}
+                   for n in ("L1", "L2")],
+        "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
+    e = fill_missing_references(raw, "Ihre Bestellung 2600570\\nLieferschein L1\\nLieferschein L2")
+    assert [b.order_number for b in e.blocks] == ["2600570", "2600570"]
+    many = fill_missing_references(raw, "Ihre Referenz: 2600001\\nIhre Referenz: 2600002")
+    assert [b.order_number for b in many.blocks] == [None, None]
+
+
+def test_failed_extraction_counts_as_missed():
+    from telos.evaluation import score_failure, summarize
+    gt = {"document_type": "invoice", "document_number": "1", "blocks": [{}, {}], "lines": [{}] * 5}
+    s = score_failure(gt, "x.pdf", "TimeoutError", 300)
+    summary = summarize([s], "m")
+    assert summary["failed"] == 1 and summary["line_recall"] == 0 and summary["block_recall"] == 0

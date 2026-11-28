@@ -142,3 +142,12 @@ def test_alternative_number_and_token_matching():          # Forrer AB: type cod
     noisy = art("Y-STECKVERBIND. 4712 10.00", 5, "10.00")
     r = match_invoice(invoice([block([line, noisy])]), MatchContext(orders={"2601000": order()}))
     assert codes(r) == []
+
+
+def test_exact_article_number_beats_shared_family_code():   # Heizmann: «CNV08» on several lines
+    a = art("492077", 2, "4.56", "1"); a.alternative_numbers = ["CNV08"]
+    b = art("492079", 2, "4.92", "2"); b.alternative_numbers = ["CNV08"]
+    o = order(lines=[a, b])
+    line = art("492079", 2, "4.92"); line.alternative_numbers = ["CNV08"]
+    r = match_invoice(invoice([block([line])]), MatchContext(orders={"2601000": o}))
+    assert "PRICE_MISMATCH" not in codes(r)

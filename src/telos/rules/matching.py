@@ -82,10 +82,18 @@ def _line_keys(line: Line) -> set[str]:
 
 
 def _find_line(order: PurchaseOrder, line: Line) -> Line | None:
-    """Position reference disambiguates; the supplier article number decides."""
-    keys = _line_keys(line)
-    candidates = [l for l in order.lines
-                  if l.line_type is LineType.ARTICLE and _line_keys(l) & keys]
+    """Exact article number first; only then tokens and alternative numbers
+    (family codes like «CNV08» are shared by several articles). Position
+    reference disambiguates between equal candidates."""
+    articles = [l for l in order.lines if l.line_type is LineType.ARTICLE]
+    primary = _article_key(line.supplier_article_number)
+    candidates = [l for l in articles if primary and _article_key(l.supplier_article_number) == primary]
+    if not candidates:
+        keys = _line_keys(line)
+        candidates = [l for l in articles if _article_key(l.supplier_article_number) in keys]
+    if not candidates:
+        keys = _line_keys(line)
+        candidates = [l for l in articles if _line_keys(l) & keys]
     if len(candidates) > 1 and line.order_position:
         by_position = [l for l in candidates if l.position == line.order_position]
         if by_position:
