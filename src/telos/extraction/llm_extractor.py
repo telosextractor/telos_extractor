@@ -54,7 +54,7 @@ ORDER_NUMBER_PATTERN = re.compile(os.environ.get("TELOS_ORDER_PATTERN", r"^\d{7}
 ORDER_REFERENCE = re.compile(
     r"(Ihre Bestellung|Ihre Referenz|Ihre Bestell-?Nr|Bestell-?Nr|Bestellnr|Ihr Beleg|I/Bestell-Nr)"
     r"[\s\S]{0,40}?\b(\d{7})\b")
-CACHE_VERSION = 3   # bump when prompt or schema change, invalidates cached answers
+CACHE_VERSION = 4   # bump when prompt or schema change, invalidates cached answers
 
 
 def order_reference(text: str) -> str | None:
@@ -167,6 +167,17 @@ Text:
 >>>"""
 
 
+THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+def json_payload(answer: str) -> str:
+    """Tolerate reasoning models: drop <think> sections and ``` fences and
+    keep the outermost JSON object."""
+    answer = THINK.sub("", answer or "").strip()
+    start, end = answer.find("{"), answer.rfind("}")
+    return answer[start:end + 1] if start != -1 and end > start else answer
+
+
 def split_blocks(text: str) -> tuple[str, list[str]] | None:
     """Split a collective invoice at the most frequent anchor (≥ 2 hits)."""
     counts = {a: len(re.findall(a, text, re.MULTILINE)) for a in BLOCK_ANCHORS}
@@ -189,7 +200,8 @@ def _ollama_chat(prompt: str, model: str, host: str, schema: dict) -> str:
     }).encode()
     request = urllib.request.Request(f"{host}/api/chat", body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.loads(response.read())["message"]["content"]
+        message = json.loads(response.read())["message"]
+    return message.get("content") or message.get("thinking") or ""
 
 
 def chunk_pages(text: str, max_chars: int = CHUNK_CHARS) -> list[str]:
@@ -217,8 +229,17 @@ class LLMExtractor:
     def _ask(self, label: str, prompt: str, schema: type[BaseModel]):
         log.info("LLM_START %s model=%s chars=%d", label, self.model, len(prompt))
         started = time.monotonic()
-        result = schema.model_validate_json(
-            self._chat(prompt, self.model, self.host, schema.model_json_schema()))
+        json_schema = schema.model_json_schema()
+        # The schema also goes into the prompt: some models ignore Ollama's
+        # «format» constraint and invent their own field names (qwen3.6).
+        prompt += ("\n\nAntworte exakt in diesem JSON-Schema, mit genau diesen "
+                   "Feldnamen und ohne weitere Felder:\n" + json.dumps(json_schema, ensure_ascii=False))
+        answer = self._chat(prompt, self.model, self.host, json_schema)
+        try:
+            result = schema.model_validate_json(json_payload(answer))
+        except Exception:
+            log.warning("LLM_INVALID_JSON %s: %r", label, answer[:300])
+            raise
         log.info("LLM_DONE %s %.0fs", label, time.monotonic() - started)
         return result
 
@@ -352,9 +373,11 @@ def reconcile_quantities(e: ExtractedDocument) -> ExtractedDocument:
         factor = (1 - (line.discount_percent or 0) / 100) / (line.price_unit or 1)
         if factor <= 0:
             return line
-        implied = line.net_amount / (line.unit_price * factor)
-        whole = round(implied)
-        if whole > 0 and abs(implied - whole) <= 0.02 * max(1, whole) and line.quantity != whole:
+        unit_net = line.unit_price * factor
+        whole = round(line.net_amount / unit_net)
+        # only if the whole quantity reproduces the printed amount to the cent
+        exact = abs(whole * unit_net - line.net_amount) <= max(0.011, abs(line.net_amount) * 0.0005)
+        if whole > 0 and exact and line.quantity != whole:
             return line.model_copy(update={"quantity": float(whole)})
         return line
 

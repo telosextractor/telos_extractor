@@ -179,3 +179,22 @@ def test_failed_extraction_counts_as_missed():
     s = score_failure(gt, "x.pdf", "TimeoutError", 300)
     summary = summarize([s], "m")
     assert summary["failed"] == 1 and summary["line_recall"] == 0 and summary["block_recall"] == 0
+
+
+def test_json_payload_tolerates_reasoning_models():
+    from telos.extraction.llm_extractor import json_payload
+    assert json_payload('<think>hmm {x}</think>\n```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert json_payload('{"a": {"b": 2}}') == '{"a": {"b": 2}}'
+
+
+def test_quantity_rule_keeps_correct_quantity_when_discount_is_missing():
+    # Forrer: «8 Stk 25.00 … 148.00», discount (26 %) not extracted → 148/25 = 5.92, not a whole quantity
+    from telos.extraction.llm_extractor import ExtractedDocument, reconcile_quantities
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": None, "currency": None, "order_number": None,
+        "blocks": [{"order_number": None, "delivery_note_number": None, "delivery_date": None, "lines": [
+            {"line_type": "article", "order_position": None, "supplier_article_number": "3040387",
+             "description": "x", "quantity": 8, "unit": "Stk", "unit_price": 25, "price_unit": 1,
+             "discount_percent": None, "net_amount": 148}]}],
+        "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
+    assert reconcile_quantities(raw).blocks[0].lines[0].quantity == 8
