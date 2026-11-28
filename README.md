@@ -59,8 +59,10 @@ Later, a mail connector can fill the same inbox folder.
 ```
 src/telos/
 ├── models.py     data model (documents, lines, findings)
+├── pipeline.py   processing of one document
+├── __main__.py   command line (train, evaluate, classify, watch)
 ├── inbox/        folder watcher
-├── extraction/   ML: classification + extraction
+├── extraction/   ML: PDF text, classification, extraction
 └── rules/        knowledge base: matching rules
 data/
 ├── private/      real documents – never committed
@@ -77,6 +79,33 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Usage
+
+Label real documents in `data/private/labels.csv` (columns `file`,
+`document_type`, `supplier`), then:
+
+```bash
+python -m telos train                      # → data/private/classifier.joblib
+python -m telos evaluate                   # leave-one-out
+python -m telos evaluate --unseen-supplier # document type for a new supplier
+python -m telos classify path/to/file.pdf
+python -m telos extract path/to/file.pdf   # classify + extract (Ollama)
+python -m telos label path/to/file.pdf invoice <supplier>   # confirm + retrain
+python -m telos watch --extract            # inbox: data/inbox/
+```
+
+Supplier documents are extracted by a local [Ollama](https://ollama.com)
+model (`OLLAMA_HOST`, default `http://localhost:11434`; `TELOS_MODEL`,
+default `qwen3:30b-a3b`). Our own purchase orders use a fixed parser and
+need no LLM.
+
+The watcher moves each PDF to `processed/`, `failed/` or `review/`. Files in
+`review/` were classified with low confidence: confirm them with
+`telos label`, which adds them to the training data and retrains the
+classifier (human in the loop).
+
+Run from the repository root with `PYTHONPATH=src` or after `pip install -e .`.
+
 ## Data privacy
 
 All processing runs locally. Real supplier documents are excluded via
@@ -87,8 +116,9 @@ All processing runs locally. Real supplier documents are excluded via
 - [x] Project structure
 - [x] Current process / target model
 - [x] Data model
-- [ ] Inbox watcher
-- [ ] Classification
-- [ ] Extraction prototype
+- [x] Inbox watcher
+- [x] Classification (document type, supplier)
+- [x] Purchase order parser
+- [ ] LLM extraction (prototype done, model comparison open)
 - [ ] Rule engine
 - [ ] Evaluation

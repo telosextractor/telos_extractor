@@ -1,0 +1,53 @@
+"""Processing of a single document: text → classification → extraction.
+
+Matching against other documents follows in rules/.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from telos.extraction.classifier import DocumentClassifier, Prediction
+from telos.extraction.llm_extractor import LLMExtractor
+from telos.extraction.order_parser import parse_order_text
+from telos.extraction.text import extract_text
+from telos.models import Document, DocumentType
+
+
+class NeedsReviewError(Exception):
+    """Classifier is not sure enough – a person has to confirm. Code: NEEDS_REVIEW."""
+
+    code = "NEEDS_REVIEW"
+
+
+@dataclass
+class ProcessedDocument:
+    file: str
+    prediction: Prediction
+    document: Document | None
+
+    def as_dict(self) -> dict:
+        return {
+            "file": self.file,
+            "document_type": self.prediction.document_type.value,
+            "type_confidence": round(self.prediction.type_confidence, 2),
+            "supplier": self.prediction.supplier,
+            "supplier_confidence": round(self.prediction.supplier_confidence, 2),
+            "document": self.document.model_dump(mode="json") if self.document else None,
+        }
+
+
+def process_document(path: Path, classifier: DocumentClassifier,
+                     extractor: LLMExtractor | None = None,
+                     min_confidence: float = 0.5) -> ProcessedDocument:
+    text = extract_text(path)
+    prediction = classifier.predict(text)
+    if prediction.document_type is DocumentType.UNKNOWN or min(
+            prediction.type_confidence, prediction.supplier_confidence) < min_confidence:
+        raise NeedsReviewError(f"{path.name}: {prediction}")
+
+    document = None
+    if prediction.document_type is DocumentType.PURCHASE_ORDER:
+        document = parse_order_text(text, source_file=path.name)
+    elif extractor is not None:
+        document = extractor.extract(text, prediction.document_type, prediction.supplier, path.name)
+    return ProcessedDocument(path.name, prediction, document)

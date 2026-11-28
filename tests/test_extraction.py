@@ -1,0 +1,117 @@
+import json
+from decimal import Decimal
+
+from telos.extraction.llm_extractor import LLMExtractor, chunk_pages
+from telos.extraction.order_parser import parse_order_text
+from telos.models import DocumentType, Invoice, LineType
+
+ORDER = """Musterfirma GmbH
+B E S T E L L U N G 2609999
+Alpha Metall AG
+Bestelldatum 01.11.26
+Lieferantennummer 000123
+Unser Zeichen Max Muster
+Anlieferadresse Liefertermin 05.11.26
+Artikelnummer Lieferanten-Nr.
+Artikelbezeichnung Menge Einheit Preis Rab. % Betrag
+123-4711 4711
+Schraube M8 100 Stk. 0.50 10.00 45.00
+Zusatztext
+4712
+Mutter M8 10 Stk 1.00 10.00
+MwSt-Satz Belegbetrag Porto MwSt CHF Total
+8.10 55.00 4.46 59.46
+"""
+
+
+def test_order_parser_reads_lines_and_totals():
+    order = parse_order_text(ORDER)
+    assert order.document_number == "2609999"
+    assert order.supplier.supplier_number == "000123"
+    assert [l.supplier_article_number for l in order.lines] == ["4711", "4712"]
+    assert order.lines[0].discount_percent == Decimal("10.00")
+    assert sum(l.net_amount for l in order.lines) == order.totals.net_total
+
+
+def test_chunking_keeps_pages_together():
+    chunks = chunk_pages("a" * 10 + "\f" + "b" * 10 + "\f" + "c" * 10, max_chars=15)
+    assert len(chunks) == 3
+
+
+def test_collective_invoice_is_merged_across_chunks():
+    answers = iter([
+        {"document_number": "R1", "document_date": "2026-10-31", "currency": "chf", "order_number": None,
+         "blocks": [{"order_number": "A", "delivery_note_number": "L1", "delivery_date": None, "lines": [
+             {"line_type": "article", "order_position": "1", "supplier_article_number": "4711",
+              "description": "x", "quantity": 2, "unit": "ST", "unit_price": 5, "price_unit": 1,
+              "discount_percent": None, "net_amount": 10}]}],
+         "charges": [], "net_total": None, "vat_amount": None, "gross_total": None},
+        {"document_number": None, "document_date": None, "currency": None, "order_number": None,
+         "blocks": [{"order_number": "B", "delivery_note_number": "L2", "delivery_date": None, "lines": []}],
+         "charges": [{"line_type": "charge", "order_position": None, "supplier_article_number": None,
+                      "description": "Porto", "quantity": None, "unit": None, "unit_price": None,
+                      "price_unit": None, "discount_percent": None, "net_amount": 9.5}],
+         "net_total": 19.5, "vat_amount": 1.58, "gross_total": 21.08},
+    ])
+    extractor = LLMExtractor(chat=lambda prompt, model, host, schema: json.dumps(next(answers)))
+    text = "page1" * 3000 + "\f" + "page2" * 3000
+    invoice = extractor.extract(text, DocumentType.INVOICE, "alpha")
+    assert isinstance(invoice, Invoice)
+    assert [b.order_number for b in invoice.blocks] == ["A", "B"]
+    assert invoice.is_collective
+    assert invoice.charges[0].line_type is LineType.CHARGE
+    assert invoice.totals.net_total == Decimal("19.5")
+    assert invoice.currency == "CHF"
+
+
+def test_clean_removes_vat_line_duplicate_charge_and_fixes_net_total():
+    # Shape of the first real qwen3 answer on a single invoice
+    from telos.extraction.llm_extractor import ExtractedDocument, clean
+    article = {"line_type": "article", "order_position": "1", "supplier_article_number": "4711",
+               "description": "Kabel", "quantity": 8, "unit": "Stk", "unit_price": 25,
+               "price_unit": 1, "discount_percent": 26, "net_amount": 148}
+    porto = {"line_type": "charge", "order_position": None, "supplier_article_number": None,
+             "description": "Porto", "quantity": 1, "unit": None, "unit_price": 19.5,
+             "price_unit": 1, "discount_percent": None, "net_amount": 19.5}
+    vat = dict(porto, description="8.10% MwSt auf CHF 167.50", unit_price=13.55, net_amount=13.55)
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": "2026-10-08", "currency": "CHF", "order_number": None,
+        "blocks": [{"order_number": "A", "delivery_note_number": "L", "delivery_date": None,
+                    "lines": [article, porto, vat]}],
+        "charges": [porto, vat], "net_total": 148, "vat_amount": 13.55, "gross_total": 181.05})
+    e = clean(raw)
+    assert [l.description for l in e.blocks[0].lines] == ["Kabel"]
+    assert [l.description for l in e.charges] == ["Porto"]
+    assert e.net_total == 167.5
+
+
+def test_split_blocks_uses_most_frequent_anchor():
+    from telos.extraction.llm_extractor import split_blocks
+    text = "Rechnung 1\nLieferung Nr. A\nx\nLieferung Nr. B\ny\nTotal 5"
+    head, blocks = split_blocks(text)
+    assert head == "Rechnung 1\n"
+    assert [b.splitlines()[0] for b in blocks] == ["Lieferung Nr. A", "Lieferung Nr. B"]
+    assert split_blocks("Rechnung\nLieferschein 123\nTotal") is None
+
+
+def test_collective_invoice_block_mode_one_call_per_block():
+    calls = []
+
+    def chat(prompt, model, host, schema):
+        calls.append(schema.get("title"))
+        if schema.get("title") == "ExtractedDocument":
+            return json.dumps({"document_number": "R9", "document_date": "2026-10-31", "currency": "CHF",
+                               "order_number": None, "blocks": [], "charges": [],
+                               "net_total": 30, "vat_amount": 2.43, "gross_total": 32.43})
+        number = "A" if "Nr. A" in prompt else "B"
+        return json.dumps({"order_number": number, "delivery_note_number": "L" + number,
+                           "delivery_date": None, "lines": [
+            {"line_type": "article", "order_position": None, "supplier_article_number": "1",
+             "description": "x", "quantity": 1, "unit": "ST", "unit_price": 15, "price_unit": 1,
+             "discount_percent": None, "net_amount": 15}]})
+
+    text = "Rechnung R9\nLieferung Nr. A\nx\nLieferung Nr. B\ny\nTotal 30"
+    invoice = LLMExtractor(chat=chat).extract(text, DocumentType.INVOICE, "alpha")
+    assert sorted(calls) == ["ExtractedBlock", "ExtractedBlock", "ExtractedDocument"]
+    assert [b.order_number for b in invoice.blocks] == ["A", "B"]
+    assert invoice.totals.net_total == Decimal("30")

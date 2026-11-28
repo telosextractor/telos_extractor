@@ -6,6 +6,7 @@ __pycache__/
 
 # Echte Daten – niemals committen
 data/private/
+data/inbox/
 *.xlsx
 
 # System / Editor
