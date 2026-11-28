@@ -8,6 +8,7 @@ from pathlib import Path
 DEFAULT_LABELS = Path("data/private/labels.csv")
 DEFAULT_MODEL = Path("data/private/classifier.joblib")
 DEFAULT_INBOX = Path("data/inbox")
+DEFAULT_CACHE = Path("data/private/cache")
 
 
 def main() -> None:
@@ -31,6 +32,15 @@ def main() -> None:
     p.add_argument("file", type=Path)
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     p.add_argument("--llm", help="Ollama model, default $TELOS_MODEL or qwen3:30b-a3b")
+
+    p = sub.add_parser("match", help="match an invoice against the orders and ABs in a folder")
+    p.add_argument("invoice", type=Path)
+    p.add_argument("--docs", type=Path, default=Path("data/private"),
+                   help="folder with purchase orders and order confirmations")
+    p.add_argument("--with-confirmations", action="store_true",
+                   help="also extract order confirmations via LLM (slower, cached)")
+    p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    p.add_argument("--llm", help="Ollama model")
 
     p = sub.add_parser("label", help="confirm type and supplier of a PDF, then retrain")
     p.add_argument("file", type=Path)
@@ -79,8 +89,38 @@ def main() -> None:
         from telos.extraction.llm_extractor import LLMExtractor
         from telos.pipeline import process_document
         result = process_document(args.file, DocumentClassifier.load(args.model),
-                                  LLMExtractor(model=args.llm), min_confidence=0.0)
+                                  LLMExtractor(model=args.llm), min_confidence=0.0,
+                                  cache_dir=DEFAULT_CACHE)
         print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
+
+    elif args.command == "match":
+        from telos.extraction.classifier import DocumentClassifier
+        from telos.extraction.llm_extractor import LLMExtractor
+        from telos.models import DocumentType
+        from telos.pipeline import process_document
+        from telos.rules.matching import MatchContext, match_confirmation, match_invoice
+        from telos.extraction.text import extract_text
+        from telos.rules.report import describe, render
+
+        classifier = DocumentClassifier.load(args.model)
+        extractor = LLMExtractor(model=args.llm)
+        orders, confirmations = {}, {}
+        for path in sorted(p for p in args.docs.iterdir() if p.suffix.lower() == ".pdf"):
+            prediction = classifier.predict(extract_text(path))
+            if prediction.document_type is DocumentType.PURCHASE_ORDER:
+                doc = process_document(path, classifier, None, min_confidence=0.0).document
+                orders[doc.document_number] = doc
+            elif prediction.document_type is DocumentType.ORDER_CONFIRMATION and args.with_confirmations:
+                doc = process_document(path, classifier, extractor, min_confidence=0.0,
+                                       cache_dir=DEFAULT_CACHE).document
+                confirmations[doc.order_number] = doc
+        invoice = process_document(args.invoice, classifier, extractor, min_confidence=0.0,
+                                   cache_dir=DEFAULT_CACHE).document
+        print(f"{len(orders)} Bestellungen, {len(confirmations)} ABs geladen")
+        for number, ab in confirmations.items():
+            for f in match_confirmation(ab, orders[number]) if number in orders else []:
+                print(f"  [AB {number}] {f.code}: {describe(f)}")
+        print(render(match_invoice(invoice, MatchContext(orders=orders, confirmations=confirmations))))
 
     elif args.command == "label":
         from telos.extraction.training import add_label, load_dataset, train

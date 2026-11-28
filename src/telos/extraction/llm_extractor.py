@@ -18,6 +18,7 @@ Configuration (environment):
                      on the server)
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Callable
 
 from pydantic import BaseModel
@@ -42,6 +44,18 @@ DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:30b-a3b"
 CHUNK_CHARS = int(os.environ.get("TELOS_CHUNK_CHARS", 6_000))
 PARALLEL = int(os.environ.get("TELOS_PARALLEL", 1))
+# Knowledge: format of our own purchase order numbers (e.g. 2601576)
+ORDER_NUMBER_PATTERN = re.compile(os.environ.get("TELOS_ORDER_PATTERN", r"^\d{7}$"))
+# Knowledge: labels suppliers put before our order number; the rule beats the LLM
+ORDER_REFERENCE = re.compile(
+    r"(Ihre Bestellung|Ihre Referenz|Ihre Bestell-?Nr|Bestell-?Nr|Bestellnr|Ihr Beleg|I/Bestell-Nr)"
+    r"[\s\S]{0,40}?\b(\d{7})\b")
+CACHE_VERSION = 2   # bump when prompt or schema change, invalidates cached answers
+
+
+def order_reference(text: str) -> str | None:
+    m = ORDER_REFERENCE.search(text)
+    return m.group(2) if m else None
 
 # Knowledge base: lines that start a delivery block on collective invoices.
 BLOCK_ANCHORS = [
@@ -58,6 +72,7 @@ class ExtractedLine(BaseModel):
     line_type: LineType
     order_position: str | None
     supplier_article_number: str | None
+    alternative_numbers: list[str] = []
     description: str
     quantity: float | None
     unit: str | None
@@ -100,6 +115,10 @@ RULES = """Regeln:
 - price_unit: 100 wenn der Preis «pro 100 Stück» gilt, sonst 1.
 - quantity bei «bestellt / geliefert»: die gelieferte (verrechnete) Menge.
 - order_position: referenzierte Bestellposition («Ihre Position 3» -> "3").
+- supplier_article_number: nur die Artikel- bzw. Material-Nummer, ohne
+  Bezeichnung, Preis oder Einheit. Weitere Nummern derselben Zeile
+  (Typenbezeichnung, Bestellcode, Produkt-Nr.) in alternative_numbers.
+- Zwischensummen, Überträge und Totale sind KEINE Zeilen.
 - Kosten, die keiner Lieferung zugeordnet sind, in charges. Jede Zeile nur
   einmal erfassen: entweder im Block oder in charges, nie in beiden.
 - Mehrwertsteuer (MwSt, MWST, USt) ist NIE eine Zeile, nur vat_amount.
@@ -197,8 +216,8 @@ class LLMExtractor:
     def extract_raw(self, text: str, doc_type: DocumentType) -> ExtractedDocument:
         split = split_blocks(text) if doc_type is DocumentType.INVOICE else None
         if split:
-            return clean(self._extract_blocks(*split, text))
-        return clean(self._extract_chunks(text, doc_type))
+            return self._extract_blocks(*split, text)
+        return self._extract_chunks(text, doc_type)
 
     def _extract_blocks(self, head: str, blocks: list[str], text: str) -> ExtractedDocument:
         n = len(blocks)
@@ -209,6 +228,9 @@ class LLMExtractor:
         with ThreadPoolExecutor(self.parallel) as pool:
             results = list(pool.map(lambda job: self._ask(*job), jobs))
         header, extracted_blocks = results[0], results[1:]
+        extracted_blocks = [
+            b.model_copy(update={"order_number": order_reference(raw) or b.order_number})
+            for b, raw in zip(extracted_blocks, blocks)]
         return header.model_copy(update={"blocks": extracted_blocks})
 
     def _extract_chunks(self, text: str, doc_type: DocumentType) -> ExtractedDocument:
@@ -220,21 +242,50 @@ class LLMExtractor:
                 f"Blöcke dieses Teils extrahieren; Totale nur, wenn sie hier stehen.\n")
             prompt = PROMPT.format(doc_type=doc_type.value, rules=RULES, part=part, text=chunk)
             parts.append(self._ask(f"chunk {i}/{len(chunks)}", prompt, ExtractedDocument))
-        return _merge(parts)
+        merged = _merge(parts)
+        reference = order_reference(text)
+        if reference:
+            merged = merged.model_copy(update={"order_number": reference})
+            if len({b.order_number for b in merged.blocks}) <= 1:
+                merged = merged.model_copy(update={"blocks": [
+                    b.model_copy(update={"order_number": reference}) for b in merged.blocks]})
+        return merged
 
     def extract(self, text: str, doc_type: DocumentType, supplier: str,
-                source_file: str | None = None):
-        return to_document(self.extract_raw(text, doc_type), doc_type, supplier, source_file)
+                source_file: str | None = None, cache_dir: Path | None = None):
+        """With cache_dir, the raw LLM answer is stored per text + model, so a
+        document is only sent to the model once (a collective invoice takes minutes)."""
+        cache = None
+        if cache_dir is not None:
+            key = f"{CACHE_VERSION}\n{self.model}\n{doc_type.value}\n{text}"
+            digest = hashlib.sha256(key.encode()).hexdigest()[:16]
+            cache = cache_dir / f"{digest}.json"
+        if cache is not None and cache.exists():
+            raw = ExtractedDocument.model_validate_json(cache.read_text(encoding="utf-8"))
+            log.info("LLM_CACHE_HIT %s", source_file)
+        else:
+            raw = self.extract_raw(text, doc_type)
+            if cache is not None:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(raw.model_dump_json(indent=1), encoding="utf-8")
+        return to_document(add_alternative_numbers(clean(raw), text), doc_type, supplier, source_file)
 
 
+TOTAL_WORDS = re.compile(r"^\s*(total|gesamt|summe|subtotal|zwischensumme|übertrag)\b", re.IGNORECASE)
 VAT_WORDS = re.compile(r"\b(mwst|mwst\.|mehrwertsteuer|ust|vat)\b", re.IGNORECASE)
 
 
 def clean(e: ExtractedDocument) -> ExtractedDocument:
     """Rule-based repair of typical LLM slips. Knowledge-based on purpose:
     the model reads, the rules make the result consistent."""
+    totals = {round(v, 2) for v in (e.net_total, e.gross_total, e.vat_amount) if v is not None}
+
     def keep(line: ExtractedLine) -> bool:
-        return not VAT_WORDS.search(line.description)
+        if VAT_WORDS.search(line.description):
+            return False
+        is_total = (line.line_type is not LineType.ARTICLE or not line.supplier_article_number) \
+            and round(line.net_amount, 2) in totals
+        return not (is_total or TOTAL_WORDS.search(line.description))
 
     charges = [l for l in e.charges if keep(l)]
     charge_keys = {(l.description.strip().lower(), round(l.net_amount, 2)) for l in charges}
@@ -243,14 +294,47 @@ def clean(e: ExtractedDocument) -> ExtractedDocument:
         lines = [l for l in b.lines if keep(l) and not (
             l.line_type is not LineType.ARTICLE
             and (l.description.strip().lower(), round(l.net_amount, 2)) in charge_keys)]
-        blocks.append(b.model_copy(update={"lines": lines}))
+        order_number = b.order_number
+        if order_number and not ORDER_NUMBER_PATTERN.match(order_number.strip()):
+            order_number = None             # model filled in a delivery note or article number
+        blocks.append(b.model_copy(update={"lines": lines, "order_number": order_number}))
 
     net_total = e.net_total
     if e.gross_total is not None and e.vat_amount is not None:
         from_gross = round(e.gross_total - e.vat_amount, 2)
         if net_total is None or abs(net_total - from_gross) > 0.05:
             net_total = from_gross          # gross and VAT are printed explicitly
-    return e.model_copy(update={"blocks": blocks, "charges": charges, "net_total": net_total})
+    order_number = e.order_number
+    if order_number and not ORDER_NUMBER_PATTERN.match(order_number.strip()):
+        order_number = None
+    return e.model_copy(update={"blocks": blocks, "charges": charges, "net_total": net_total,
+                                "order_number": order_number})
+
+
+NUMBER_TOKEN = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9\-./]{3,}$")
+NOT_A_NUMBER = re.compile(r"^(\d{1,2}\.\d{1,2}\.\d{2,4}|[\d']+[.,]\d{1,2}%?|\d+%)$")
+
+
+def add_alternative_numbers(e: ExtractedDocument, text: str) -> ExtractedDocument:
+    """Rule: every article-like token on the same text line as the extracted
+    article number becomes an alternative number. Catches the LLM picking the
+    wrong of two columns (e.g. order code instead of article number)."""
+    lines = text.splitlines()
+
+    def enrich(line: ExtractedLine) -> ExtractedLine:
+        if not line.supplier_article_number:
+            return line
+        found = set(line.alternative_numbers)
+        for row in lines:
+            if line.supplier_article_number in row:
+                found.update(t for t in row.split()
+                             if NUMBER_TOKEN.match(t) and not NOT_A_NUMBER.match(t))
+        found.discard(line.supplier_article_number)
+        return line.model_copy(update={"alternative_numbers": sorted(found)})
+
+    return e.model_copy(update={
+        "blocks": [b.model_copy(update={"lines": [enrich(l) for l in b.lines]}) for b in e.blocks],
+        "charges": [enrich(l) for l in e.charges]})
 
 
 def _merge(parts: list[ExtractedDocument]) -> ExtractedDocument:
@@ -291,7 +375,8 @@ def _line(e: ExtractedLine) -> Line:
         line_type = LineType.CHARGE      # article without number cannot be matched
     return Line(
         line_type=line_type, order_position=e.order_position,
-        supplier_article_number=e.supplier_article_number, description=e.description,
+        supplier_article_number=e.supplier_article_number,
+        alternative_numbers=e.alternative_numbers, description=e.description,
         quantity=_d(e.quantity), unit=e.unit, unit_price=_d(e.unit_price),
         price_unit=_d(e.price_unit) or Decimal(1), discount_percent=_d(e.discount_percent),
         net_amount=_d(e.net_amount),

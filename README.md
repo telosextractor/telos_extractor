@@ -91,12 +91,14 @@ python -m telos evaluate --unseen-supplier # document type for a new supplier
 python -m telos classify path/to/file.pdf
 python -m telos extract path/to/file.pdf   # classify + extract (Ollama)
 python -m telos label path/to/file.pdf invoice <supplier>   # confirm + retrain
+python -m telos match path/to/invoice.pdf --docs data/private [--with-confirmations]
 python -m telos watch --extract            # inbox: data/inbox/
 ```
 
 Supplier documents are extracted by a local [Ollama](https://ollama.com)
 model (`OLLAMA_HOST`, default `http://localhost:11434`; `TELOS_MODEL`,
-default `qwen3:30b-a3b`). Our own purchase orders use a fixed parser and
+default `qwen3:30b-a3b`). LLM answers are cached in `data/private/cache/`,
+so each document is sent to the model only once. Our own purchase orders use a fixed parser and
 need no LLM.
 
 The watcher moves each PDF to `processed/`, `failed/` or `review/`. Files in
@@ -120,5 +122,5 @@ All processing runs locally. Real supplier documents are excluded via
 - [x] Classification (document type, supplier)
 - [x] Purchase order parser
 - [ ] LLM extraction (prototype done, model comparison open)
-- [ ] Rule engine
+- [x] Rule engine (all codes from docs/abgleich-modell.md + UNIT_NOT_COMPARABLE)
 - [ ] Evaluation

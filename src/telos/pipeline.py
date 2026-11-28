@@ -38,7 +38,8 @@ class ProcessedDocument:
 
 def process_document(path: Path, classifier: DocumentClassifier,
                      extractor: LLMExtractor | None = None,
-                     min_confidence: float = 0.5) -> ProcessedDocument:
+                     min_confidence: float = 0.5,
+                     cache_dir: Path | None = None) -> ProcessedDocument:
     text = extract_text(path)
     prediction = classifier.predict(text)
     if prediction.document_type is DocumentType.UNKNOWN or min(
@@ -49,5 +50,17 @@ def process_document(path: Path, classifier: DocumentClassifier,
     if prediction.document_type is DocumentType.PURCHASE_ORDER:
         document = parse_order_text(text, source_file=path.name)
     elif extractor is not None:
-        document = extractor.extract(text, prediction.document_type, prediction.supplier, path.name)
+        document = extractor.extract(text, prediction.document_type, prediction.supplier,
+                                     path.name, cache_dir=cache_dir)
     return ProcessedDocument(path.name, prediction, document)
+
+
+def collect_documents(folder: Path, classifier: DocumentClassifier,
+                      extractor: LLMExtractor | None,
+                      cache_dir: Path | None = None) -> list[ProcessedDocument]:
+    """Process every PDF in a folder (orders always, others only with an extractor)."""
+    results = []
+    for path in sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf"):
+        results.append(process_document(path, classifier, extractor, min_confidence=0.0,
+                                        cache_dir=cache_dir))
+    return results

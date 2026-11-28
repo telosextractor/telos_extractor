@@ -41,13 +41,13 @@ def test_chunking_keeps_pages_together():
 def test_collective_invoice_is_merged_across_chunks():
     answers = iter([
         {"document_number": "R1", "document_date": "2026-10-31", "currency": "chf", "order_number": None,
-         "blocks": [{"order_number": "A", "delivery_note_number": "L1", "delivery_date": None, "lines": [
+         "blocks": [{"order_number": "2600001", "delivery_note_number": "L1", "delivery_date": None, "lines": [
              {"line_type": "article", "order_position": "1", "supplier_article_number": "4711",
               "description": "x", "quantity": 2, "unit": "ST", "unit_price": 5, "price_unit": 1,
               "discount_percent": None, "net_amount": 10}]}],
          "charges": [], "net_total": None, "vat_amount": None, "gross_total": None},
         {"document_number": None, "document_date": None, "currency": None, "order_number": None,
-         "blocks": [{"order_number": "B", "delivery_note_number": "L2", "delivery_date": None, "lines": []}],
+         "blocks": [{"order_number": "2600002", "delivery_note_number": "L2", "delivery_date": None, "lines": []}],
          "charges": [{"line_type": "charge", "order_position": None, "supplier_article_number": None,
                       "description": "Porto", "quantity": None, "unit": None, "unit_price": None,
                       "price_unit": None, "discount_percent": None, "net_amount": 9.5}],
@@ -57,7 +57,7 @@ def test_collective_invoice_is_merged_across_chunks():
     text = "page1" * 3000 + "\f" + "page2" * 3000
     invoice = extractor.extract(text, DocumentType.INVOICE, "alpha")
     assert isinstance(invoice, Invoice)
-    assert [b.order_number for b in invoice.blocks] == ["A", "B"]
+    assert [b.order_number for b in invoice.blocks] == ["2600001", "2600002"]
     assert invoice.is_collective
     assert invoice.charges[0].line_type is LineType.CHARGE
     assert invoice.totals.net_total == Decimal("19.5")
@@ -103,7 +103,7 @@ def test_collective_invoice_block_mode_one_call_per_block():
             return json.dumps({"document_number": "R9", "document_date": "2026-10-31", "currency": "CHF",
                                "order_number": None, "blocks": [], "charges": [],
                                "net_total": 30, "vat_amount": 2.43, "gross_total": 32.43})
-        number = "A" if "Nr. A" in prompt else "B"
+        number = "2600001" if "Nr. A" in prompt else "2600002"
         return json.dumps({"order_number": number, "delivery_note_number": "L" + number,
                            "delivery_date": None, "lines": [
             {"line_type": "article", "order_position": None, "supplier_article_number": "1",
@@ -113,5 +113,31 @@ def test_collective_invoice_block_mode_one_call_per_block():
     text = "Rechnung R9\nLieferung Nr. A\nx\nLieferung Nr. B\ny\nTotal 30"
     invoice = LLMExtractor(chat=chat).extract(text, DocumentType.INVOICE, "alpha")
     assert sorted(calls) == ["ExtractedBlock", "ExtractedBlock", "ExtractedDocument"]
-    assert [b.order_number for b in invoice.blocks] == ["A", "B"]
+    assert [b.order_number for b in invoice.blocks] == ["2600001", "2600002"]
     assert invoice.totals.net_total == Decimal("30")
+
+
+def test_clean_drops_order_numbers_in_wrong_format():
+    # Heizmann blocks without «Ihre Referenz»: the model put VLS… or an article number there
+    from telos.extraction.llm_extractor import ExtractedDocument, clean
+    blocks = [{"order_number": n, "delivery_note_number": None, "delivery_date": None, "lines": []}
+              for n in ("2601449", "VLS0069062", "I-11/4BFF-F-DN32")]
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": None, "currency": None, "order_number": None,
+        "blocks": blocks, "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
+    assert [b.order_number for b in clean(raw).blocks] == ["2601449", None, None]
+
+
+def test_alternative_numbers_from_same_text_line():
+    # Forrer AB: LLM took the order code column, the article number is next to it
+    from telos.extraction.llm_extractor import ExtractedDocument, add_alternative_numbers
+    text = "1     EB-MSGR03-3000      3040387      08.10.2026     8.00 Stk    25.00    148.00\n"
+    raw = ExtractedDocument.model_validate({
+        "document_number": "1", "document_date": None, "currency": None, "order_number": None,
+        "blocks": [{"order_number": None, "delivery_note_number": None, "delivery_date": None, "lines": [
+            {"line_type": "article", "order_position": "1", "supplier_article_number": "EB-MSGR03-3000",
+             "description": "Kabel", "quantity": 8, "unit": "Stk", "unit_price": 25, "price_unit": 1,
+             "discount_percent": None, "net_amount": 148}]}],
+        "charges": [], "net_total": None, "vat_amount": None, "gross_total": None})
+    line = add_alternative_numbers(raw, text).blocks[0].lines[0]
+    assert line.alternative_numbers == ["3040387"]

@@ -54,6 +54,7 @@ class Line(BaseModel):
     position: str | None = None               # position number on this document
     order_position: str | None = None         # referenced order position («Ihre Position 3»)
     supplier_article_number: str | None = None
+    alternative_numbers: list[str] = []       # type code, material no. … also on the line
     own_article_number: str | None = None     # only on purchase orders
     description: str
     quantity: Decimal | None = None
@@ -156,6 +157,8 @@ class Finding(BaseModel):
 class MatchResult(BaseModel):
     invoice_number: str
     findings: list[Finding] = []
+    # quantities to book per "order number/position" once the invoice is approved
+    bookings: dict[str, Decimal] = {}
 
     @property
     def approved(self) -> bool:
