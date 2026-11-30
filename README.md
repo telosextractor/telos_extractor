@@ -1,77 +1,69 @@
 # telos
 
-Hybrid ML + rule-based extraction of customs data from trade documents.
+Hybrid ML + rule-based matching of purchasing documents:
+**purchase order ↔ order confirmation ↔ invoice** (delivery note optional).
 
-A local vision LLM **reads** invoices, packing lists and shipment notices.
-A deterministic rule engine **decides**: it turns the extracted data into
-customs positions (tariff lookup, splitting, aggregation, rounding, checks).
+Suppliers send order confirmations and invoices as PDF by e-mail – every
+supplier with its own layout, units and price units, often as collective
+invoices covering dozens of orders. telos **reads** these documents with
+machine learning and **decides** with explicit rules whether an invoice can
+be approved for payment or needs a manual check.
 
 > Semester project – *Machine Learning and Knowledge-Based Systems*,
-> BSc Business AI, FHNW. Authors: Jennifer Studer, Noah Rolli <Name>
+> BSc Business AI, FHNW. Authors: Jennifer Studer, Noah Rolli
 
 ## Why hybrid?
 
 | Layer | Approach | Responsibility |
 |---|---|---|
-| Extraction | Local vision LLM (Ollama) | What is written on the document? |
+| Classification | ML classifier (e.g. TF-IDF + logistic regression) | Which document type, which supplier? |
+| Extraction | Fixed parser (own orders) / LLM on PDF text layer (supplier documents) | What is written on the document? |
 | Validation | Pydantic schemas | Is the extracted data well-formed? |
-| Rules | Knowledge-based rule engine | What does it mean for customs? |
-| Checks | Cross-document consistency | Do totals, weights and counts match? |
+| Matching | Knowledge-based rule engine | Was it ordered, at this price, in this quantity? |
 
-The model never decides a tariff number. Every customs position can be
-traced back to an explicit rule – which keeps results explainable and auditable.
+The model never decides whether an invoice is paid. Every error or notice
+comes from an explicit rule with a code – results stay explainable.
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
-    A[Document<br/>photo / PDF] --> B[Vision LLM<br/>Ollama]
-    B -->|raw JSON| C[Validation<br/>Pydantic]
-    C --> D[Rule Engine]
-    M[(Master data<br/>Excel)] --> D
-    D --> E[Consistency<br/>checks]
-    E --> F[Customs positions<br/>+ warnings]
+    I[Inbox folder<br/>new PDF] --> T[PDF text layer]
+    T --> C{Classifier<br/>document type}
+    C -->|purchase order| P[Parser]
+    C -->|confirmation / invoice /<br/>delivery note| L[LLM extraction]
+    P --> V[Validation<br/>Pydantic]
+    L --> V
+    V --> R[Rule engine<br/>matching]
+    R --> O[Approve<br/>or manual check]
 
     subgraph ML [Machine Learning]
-        B
+        C
+        L
     end
     subgraph KB [Knowledge-based]
-        D
-        E
+        R
     end
 ```
 
-## Rules
+Processed PDFs move to `processed/`, unreadable ones to `failed/`.
+Later, a mail connector can fill the same inbox folder.
 
-```mermaid
-flowchart TD
-    A[Invoice item] --> B{Article no.<br/>in master data?}
-    B -->|yes| D[Lookup split + tariff]
-    B -->|no| C{GE EAN<br/>in master data?}
-    C -->|yes| D
-    C -->|no| X[Warning:<br/>manual check]
-    D --> E[Aggregate per tariff<br/>within article]
-    E --> F{First position<br/>of article?}
-    F -->|yes| G[Cartons = article total]
-    F -->|no| H[Cartons = 0]
-    G --> I[Round to 2 decimals]
-    H --> I
-```
+## Documentation
 
-| Rule | Description |
-|---|---|
-| Lookup | Article number first, GE EAN (GTIN) as fallback |
-| Split | Master data defines whether an article is split into sub-positions |
-| Aggregation | Sub-positions with the same tariff are merged – only within one article |
-| Cartons | First position of an article (invoice order) gets the article total, others 0 |
-| Rounding | Aggregate first, then round to 2 decimals; ±0.01 deviation from invoice total is accepted |
+- [`docs/ist-prozess.md`](docs/ist-prozess.md) – current manual process (BPMN)
+- [`docs/abgleich-modell.md`](docs/abgleich-modell.md) – target matching model, rules and error codes
 
 ## Project structure
 
 ```
 src/telos/
-├── extraction/   ML: document → structured data
-└── rules/        knowledge base: customs rules
+├── models.py     data model (documents, lines, findings)
+├── pipeline.py   processing of one document
+├── __main__.py   command line (train, evaluate, classify, watch)
+├── inbox/        folder watcher
+├── extraction/   ML: PDF text, classification, extraction
+└── rules/        knowledge base: matching rules
 data/
 ├── private/      real documents – never committed
 └── samples/      anonymised / synthetic test documents
@@ -87,18 +79,51 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Requires a local [Ollama](https://ollama.com) installation for extraction.
+## Usage
+
+Label real documents in `data/private/labels.csv` (columns `file`,
+`document_type`, `supplier`), then:
+
+```bash
+python -m telos train                      # → data/private/classifier.joblib
+python -m telos evaluate                   # leave-one-out
+python -m telos evaluate --unseen-supplier # document type for a new supplier
+python -m telos classify path/to/file.pdf
+python -m telos extract path/to/file.pdf   # classify + extract (Ollama)
+python -m telos label path/to/file.pdf invoice <supplier>   # confirm + retrain
+python -m telos match path/to/invoice.pdf --docs data/private [--with-confirmations]
+python -m telos eval-extraction --llm gemma4:26b   # vs. data/private/ground_truth
+python -m telos eval-compare                     # table of all evaluated models
+python -m telos watch --extract            # inbox: data/inbox/
+```
+
+Supplier documents are extracted by a local [Ollama](https://ollama.com)
+model (`OLLAMA_HOST`, default `http://localhost:11434`; `TELOS_MODEL`,
+default `qwen3:30b-a3b`). LLM answers are cached in `data/private/cache/`,
+so each document is sent to the model only once. Our own purchase orders use a fixed parser and
+need no LLM.
+
+The watcher moves each PDF to `processed/`, `failed/` or `review/`. Files in
+`review/` were classified with low confidence: confirm them with
+`telos label`, which adds them to the training data and retrains the
+classifier (human in the loop).
+
+Run from the repository root with `PYTHONPATH=src` or after `pip install -e .`.
 
 ## Data privacy
 
-All processing runs locally – no document leaves the machine.
-Real trade documents and master data are excluded via `.gitignore`;
-the repository only contains anonymised or synthetic samples.
+All processing runs locally. Real supplier documents are excluded via
+`.gitignore`; the repository only contains anonymised or synthetic samples.
 
 ## Status
 
 - [x] Project structure
-- [ ] Data model
-- [ ] Extraction prototype
-- [ ] Rule engine
-- [ ] Evaluation
+- [x] Current process / target model
+- [x] Data model
+- [x] Inbox watcher
+- [x] Classification (document type, supplier)
+- [x] Purchase order parser
+- [ ] LLM extraction (prototype done, model comparison open)
+- [x] Rule engine (all codes from docs/abgleich-modell.md + UNIT_NOT_COMPARABLE)
+- [x] Evaluation framework (ground truth, header/block/line metrics)
+- [ ] Model comparison

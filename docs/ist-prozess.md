@@ -1,67 +1,62 @@
-# Ist-Prozess Verzollung (manuell)
+# Ist-Prozess Bestellung bis Zahlung (manuell)
 
-Notation: BPMN 2.0 · ADONIS: Geschäftsprozessdiagramm
+Notation: BPMN 2.0 · Besteller (KMU) und Lieferant
 
 ## Beteiligte
 
-| Pool / Lane | Rolle |
+| Pool | Rolle |
 |---|---|
-| Pool «Kunde» (extern, zugeklappt) | sendet Vorbereitungs- und Verzollungsmail, beantwortet Rückfragen |
-| Pool «Zolldienstleister», Lane «Sachbearbeiter» | alle internen Schritte (keine feste Rollenverteilung) |
-| Systeme (als Datenspeicher) | Outlook, L-Base, e-dec, Kundenliste (CPRS), TARES, Archiv |
+| Lieferant (in der Stichprobe 6 Lieferanten, anonymisiert A–F) | bestätigt, liefert, verrechnet |
+| Besteller | bestellt, prüft Wareneingang (Lager), prüft und bezahlt Rechnung |
 
-## Phase 1 – Vorbereitung
-
-| ID | Typ | Beschriftung | Weiter zu |
-|---|---|---|---|
-| E1 | Start (Nachricht) | Vorbereitungsmail eingetroffen (Ordner «Vorbereitung», ~60/Tag) | T1 |
-| T1 | Aufgabe | Dokumente drucken und zu Dossier bündeln | T2 |
-| T2 | Aufgabe | Dossier nach Datum ins Fach «unbearbeitet» legen | T3 |
-| T3 | Aufgabe | Ca. 10 älteste Dossiers holen | G1 |
-| G1 | XOR | Deckblatt Lieferant vorhanden? | ja: T4a / nein: T4b |
-| T4a | Aufgabe | Deckblattdaten vom Lieferanten-Deckblatt nehmen | G2 |
-| T4b | Aufgabe | Deckblattdaten von der Rechnung nehmen | G2 |
-| G2 | XOR (Zusammenführung) | – | T5 |
-| T5 | Aufgabe | Deckblatt in L-Base erfassen (Sendungsnr. Kunde, Kolli, Gewicht, Lieferant) → interne Nummer, automatische Übergabe an e-dec | T6 |
-| T6 | Teilprozess | Positionen in e-dec erfassen (Kundenliste, Aufteilung, Karton, Rundung) | T7 |
-| T7 | Aufgabe | Präferenznachweis vorhanden? vermerken (UE / EUR.1 / keiner) | T8 |
-| T8 | Aufgabe | Dossier ins Fach «erfasst» legen | Z1 |
-| Z1 | Zwischenereignis (Nachricht, wartend) | Verzollungsmail eingetroffen (Ordner «Verzollung», Tag X) | T9 |
-
-## Phase 2 – Verzollung
+## Ablauf Lieferant
 
 | ID | Typ | Beschriftung | Weiter zu |
 |---|---|---|---|
-| T9 | Aufgabe | Anmeldenummer und T1/T2/nTV eintragen | T10 |
-| T10 | Aufgabe | Anhänge mit Vorbereitung abgleichen | G3 |
-| G3 | XOR | Stimmt überein? | ja: G4 / nein: T15 |
-| G4 | XOR | Präferenznachweis vermerkt? | nein: T12 / ja: G5 |
-| G5 | XOR | Ermächtigter Ausführer? | ja: T12 / nein: T11 |
-| T11 | Aufgabe (Regel) | Nachweis prüfen: gültig/vorhanden, UE nur bis 6000 EUR (darüber EUR.1 nötig), Präferenz laut TARES möglich | G6 |
-| G6 | XOR | Nachweis gültig? | ja: T12 / nein: T15 |
-| T12 | Aufgabe | Sendung verzollen | T13 |
-| T13 | Aufgabe | EL und BS empfangen und an Kunden senden (Archiv in BCC) | T14 |
-| T14 | Aufgabe | Dossier ablegen, am Tagesende scannen | E2 |
-| E2 | Ende | Sendung verzollt und archiviert | – |
-| T15 | Aufgabe | Rückfrage beim Kunden | T10 |
+| L1 | Start (Nachricht) | Bestellung eingegangen | L2 |
+| L2 | Aufgabe | Auftrag bestätigen (AB senden) | L3 |
+| L3 | Aufgabe | Ware + Lieferschein liefern | G1 |
+| G1 | XOR | Rechnungsart je Lieferant? | Einzel: L4a / Sammel: L4b |
+| L4a | Aufgabe | Einzelrechnung pro Bestellung senden | G2 |
+| L4b | Aufgabe | Sammelrechnung Ende Monat senden | G2 |
+| G2 | XOR (Zusammenführung) | – | L5 |
+| L5 | Ende (Nachricht) | Rechnung versendet | – |
 
-## Wissensquellen
+## Ablauf Besteller
 
-| Quelle | Inhalt | Verwendet in |
+| ID | Typ | Beschriftung | Weiter zu |
+|---|---|---|---|
+| S1 | Start | Bestellbedarf | S2 |
+| S2 | Aufgabe (System) | Bestellung automatisch erstellen | S3 |
+| S3 | Zwischenereignis (Nachricht, wartend) | Auftragsbestätigung erhalten | S4 |
+| S4 | Zwischenereignis (Nachricht, wartend) | Lieferung erhalten | S5 |
+| S5 | Aufgabe (Lager) | **Ware mit Auftragsbestätigung abgleichen** | S6 |
+| S6 | Zwischenereignis (Nachricht, wartend) | Rechnung erhalten | S7 |
+| S7 | Aufgabe | Rechnung abgleichen | S8 |
+| S8 | Aufgabe | Rechnung bezahlen | E1 |
+| E1 | Ende | Rechnung bezahlt | – |
+
+Assoziation an S5: *Lieferschein liegt der Ware bei, wird danach nicht weiter verwendet.*
+
+## Nachrichtenflüsse
+
+| Von | Nach | Inhalt |
 |---|---|---|
-| Kundenliste (CPRS, Excel) | Artikelnummer, verbindliche Tarifnummer, Präferenz ja/nein, MWST-Code | T6, T11 |
-| TARES | Kontrolle Präferenzmöglichkeit und MWST-Code | T6, T11 |
+| S2 | L1 | Bestellung |
+| L2 | S3 | Auftragsbestätigung |
+| L3 | S4 | Ware + Lieferschein |
+| L5 | S6 | Rechnung |
 
 ## Schmerzpunkte
 
-1. Medienbruch: PDF → Papier → Abtippen → Scan
-2. Positionen in e-dec von Hand erfassen und rechnen (T6)
-3. Status nur über physische Fächer sichtbar
-4. Manueller Abgleich Auftrag ↔ Vorbereitung (T10)
-5. Präferenzprüfung von Hand, finanzielles Risiko (T11)
-6. Doppelte Archivierung (Scan und BCC)
+1. Rechnungsabgleich (S7) von Hand, bei Sammelrechnungen mit bis zu ca. 40 Bestellungen pro Rechnung
+2. Jeder Lieferant hat ein eigenes Layout, eigene Einheiten und Preiseinheiten
+3. Nebenkosten (Porto, Fracht, Verpackung, Zuschläge) erscheinen oft erst auf AB oder Rechnung
+4. Teillieferungen und offene Restmengen sind nur im Kopf bzw. auf Papier nachvollziehbar
+5. Der Lieferschein wird nach dem Wareneingang nicht mehr genutzt
 
 ## Ansatzpunkte telos
 
-- Kern: T6 (Extraktion + Regelschicht)
-- Erweiterung: T10 (automatischer Abgleich mit Warnsignal), T11 (Präferenzregeln, z.B. 6000-EUR-Grenze)
+- Kern: S7 (Extraktion + regelbasierter Abgleich Rechnung ↔ AB ↔ Bestellung)
+- Physischer Wareneingang (S5) bleibt beim Lager, ausserhalb des Systems
+- Lieferschein optional: falls als PDF vorhanden, Abgleich verrechnete ↔ gelieferte Menge
