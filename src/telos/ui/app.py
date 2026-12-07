@@ -16,11 +16,11 @@ from telos.service import NotAPdfError, TelosService  # noqa: E402
 from telos.store import Status  # noqa: E402
 
 STATUS_LABEL = {
-    Status.QUEUED: "⏳ wartet",
-    Status.PROCESSING: "⚙️ läuft",
-    Status.DONE: "✅ fertig",
-    Status.REVIEW: "🔍 Prüfen",
-    Status.FAILED: "❌ Fehler",
+    Status.QUEUED: "Wartet",
+    Status.PROCESSING: "In Arbeit",
+    Status.DONE: "Fertig",
+    Status.REVIEW: "Zu prüfen",
+    Status.FAILED: "Fehler",
 }
 TYPE_LABEL = {
     "purchase_order": "Bestellung",
@@ -31,6 +31,24 @@ TYPE_LABEL = {
 }
 
 
+CSS = """
+<style>
+#MainMenu, footer, [data-testid="stDecoration"] {visibility: hidden;}
+.block-container {padding-top: 2.5rem; max-width: 1200px;}
+h1 {font-weight: 600; letter-spacing: -0.02em; font-size: 1.75rem;}
+[data-testid="stCaptionContainer"] {color: #6B7280;}
+[data-testid="stMetric"] {
+    border: 1px solid #E5E7EB; border-radius: 8px; padding: 0.9rem 1rem; background: #FFFFFF;
+}
+[data-testid="stMetricLabel"] p {
+    font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: #6B7280;
+}
+[data-testid="stMetricValue"] {font-weight: 600; font-size: 1.6rem;}
+[data-testid="stFileUploaderDropzone"] {background: #F9FAFB; border: 1px dashed #D1D5DB;}
+</style>
+"""
+
+
 @st.cache_resource
 def service() -> TelosService:
     return TelosService(ROOT)
@@ -39,6 +57,7 @@ def service() -> TelosService:
 def inbox_page() -> None:
     st.title("Eingang")
     st.caption("PDFs hochladen. Sie werden in die Warteschlange gestellt und im Hintergrund verarbeitet.")
+    st.write("")
 
     key = f"uploader_{st.session_state.get('upload_round', 0)}"
     files = st.file_uploader("PDFs hochladen", type=["pdf"], accept_multiple_files=True, key=key)
@@ -47,7 +66,7 @@ def inbox_page() -> None:
             try:
                 record, created = service().add_document(f.getvalue(), f.name)
             except NotAPdfError:
-                st.toast(f"{f.name}: keine PDF-Datei", icon="⚠️")
+                st.toast(f"{f.name}: keine PDF-Datei")
                 continue
             st.toast(f"{record.file_name}: " + ("hinzugefügt" if created else "bereits vorhanden"))
         st.session_state["upload_round"] = st.session_state.get("upload_round", 0) + 1
@@ -60,8 +79,10 @@ def inbox_page() -> None:
         col.metric(STATUS_LABEL[s], counts[s])
 
     if not documents:
-        st.info("Noch keine Dokumente.")
+        st.caption("Noch keine Dokumente.")
         return
+    st.write("")
+    st.subheader("Dokumente")
     st.dataframe(
         [{
             "Datei": d.file_name,
@@ -81,18 +102,22 @@ def inbox_page() -> None:
 def placeholder(title: str, text: str):
     def page() -> None:
         st.title(title)
-        st.info(f"Kommt bald: {text}")
+        st.caption(f"In Arbeit: {text}")
     page.__name__ = f"page_{title.lower()}"
     return page
 
 
-st.set_page_config(page_title="telos", page_icon="📄", layout="wide")
+st.set_page_config(page_title="telos", page_icon=":material/description:", layout="wide")
+st.markdown(CSS, unsafe_allow_html=True)
+st.logo(ROOT / "src" / "telos" / "ui" / "logo.svg")
 st.navigation([
-    st.Page(inbox_page, title="Eingang", icon="📥", default=True),
-    st.Page(placeholder("Prüfen", "unsichere Dokumente bestätigen."), title="Prüfen", icon="🔍"),
-    st.Page(placeholder("Abgleich", "Ampel pro Rechnung, Befunde, Freigabe."), title="Abgleich", icon="🚦"),
+    st.Page(inbox_page, title="Eingang", icon=":material/inbox:", default=True),
+    st.Page(placeholder("Prüfen", "unsichere Dokumente bestätigen."),
+            title="Prüfen", icon=":material/fact_check:"),
+    st.Page(placeholder("Abgleich", "Ampel pro Rechnung, Befunde, Freigabe."),
+            title="Abgleich", icon=":material/compare_arrows:"),
     st.Page(placeholder("Bestellungen", "bestellt · bestätigt · verrechnet · offen."),
-            title="Bestellungen", icon="📦"),
+            title="Bestellungen", icon=":material/inventory_2:"),
     st.Page(placeholder("Auswertung", "Modellvergleich, Fehlercodes, Freigabequote."),
-            title="Auswertung", icon="📊"),
+            title="Auswertung", icon=":material/bar_chart:"),
 ]).run()

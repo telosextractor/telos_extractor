@@ -1,0 +1,20 @@
+[theme]
+base = "light"
+primaryColor = "#1F2937"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F7F9"
+textColor = "#111827"
+linkColor = "#2563EB"
+borderColor = "#E5E7EB"
+showWidgetBorder = true
+baseRadius = "small"
+font = "Inter, sans-serif"
+headingFont = "Inter, sans-serif"
+codeFont = "JetBrains Mono, monospace"
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#F9FAFB"
+
+[client]
+toolbarMode = "minimal"
