@@ -171,6 +171,11 @@ class Store:
             row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
         return DocumentRecord.from_row(row) if row else None
 
+    def find_by_sha(self, sha256: str) -> DocumentRecord | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM documents WHERE sha256 = ?", (sha256,)).fetchone()
+        return DocumentRecord.from_row(row) if row else None
+
     def list_documents(self, status: Status | None = None,
                        document_type: str | None = None) -> list[DocumentRecord]:
         query, params = "SELECT * FROM documents WHERE 1 = 1", []
