@@ -88,9 +88,8 @@ Der vorhandene `InboxWatcher` bleibt für die CLI unverändert. Die App übernim
 
 ## Zu klären
 
-- **Freigabe trotz Fehler**: Vorschlag – erlaubt, aber nur mit Kommentar, und
-  in der Auswertung separat gezählt. Alternative: rote Rechnungen gar nicht
-  freigebbar.
+- ~~**Freigabe trotz Fehler**~~ – entschieden: erlaubt, mit Pflichtkommentar,
+  in der Auswertung separat gezählt.
 - **LLM-Modell**: Der Cache-Schlüssel enthält den Modellnamen. Damit
   Beispiele ohne Ollama laden, muss `TELOS_MODEL` auf das Modell gesetzt sein,
   mit dem Noah den Cache erzeugt hat.
