@@ -17,6 +17,14 @@ MESSAGES = {
     "PRICE_CHANGED_BY_SUPPLIER": "Preis in AB anders als bestellt",
     "ORDER_LINE_OPEN": "Bestellposition noch nicht verrechnet",
     "DELIVERY_QUANTITY_MISMATCH": "Verrechnete ≠ gelieferte Menge",
+    # processing of a single document (dashboard queue)
+    "NEEDS_REVIEW": "Typ oder Lieferant unsicher, bitte bestätigen",
+    "LLM_UNAVAILABLE": "Sprachmodell nicht erreichbar (Ollama)",
+    "EXTRACTION_FAILED": "Antwort des Sprachmodells unbrauchbar",
+    "TEXT_UNREADABLE": "Kein lesbarer Text im PDF",
+    "CLASSIFIER_MISSING": "Klassifikationsmodell fehlt (classifier.joblib)",
+    "ORDER_PARSE_FAILED": "Bestellung nicht lesbar",
+    "PROCESSING_FAILED": "Verarbeitung fehlgeschlagen",
 }
 
 

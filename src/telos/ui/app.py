@@ -12,8 +12,10 @@ if str(ROOT / "src") not in sys.path:            # works without PYTHONPATH=src
 
 import streamlit as st  # noqa: E402
 
+from telos.rules.report import MESSAGES  # noqa: E402
 from telos.service import NotAPdfError, TelosService  # noqa: E402
 from telos.store import Status  # noqa: E402
+from telos.worker import Worker  # noqa: E402
 
 STATUS_LABEL = {
     Status.QUEUED: "Wartet",
@@ -54,6 +56,12 @@ def service() -> TelosService:
     return TelosService(ROOT)
 
 
+@st.cache_resource
+def worker() -> Worker:
+    """One background worker per server process, shared by all sessions."""
+    return Worker(service()).start()
+
+
 def inbox_page() -> None:
     st.title("Eingang")
     st.caption("PDFs hochladen. Sie werden in die Warteschlange gestellt und im Hintergrund verarbeitet.")
@@ -72,11 +80,28 @@ def inbox_page() -> None:
         st.session_state["upload_round"] = st.session_state.get("upload_round", 0) + 1
         st.rerun()
 
+    busy = any(d.status in (Status.QUEUED, Status.PROCESSING) for d in service().list_documents())
+    st.fragment(document_list, run_every=2 if busy else None)(busy)
+
+
+def document_list(was_busy: bool) -> None:
+    """Refreshes itself every 2 s while documents wait or are processed."""
     documents = service().list_documents()
+    busy = any(d.status in (Status.QUEUED, Status.PROCESSING) for d in documents)
+    if was_busy and not busy:
+        st.rerun(scope="app")                       # stop polling
+    if not worker().alive:
+        st.error("Die Hintergrundverarbeitung läuft nicht. Bitte die App neu starten.")
     counts = {s: sum(d.status is s for d in documents) for s in Status}
     cols = st.columns(len(Status))
     for col, s in zip(cols, Status):
         col.metric(STATUS_LABEL[s], counts[s])
+
+    if counts[Status.FAILED]:
+        if st.button(f"Fehlgeschlagene erneut versuchen ({counts[Status.FAILED]})",
+                     icon=":material/refresh:"):
+            service().retry_failed()
+            st.rerun(scope="app")
 
     if not documents:
         st.caption("Noch keine Dokumente.")
@@ -91,11 +116,12 @@ def inbox_page() -> None:
             "Lieferant": d.supplier or "–",
             "Sicherheit": min(d.type_confidence, d.supplier_confidence)
             if d.type_confidence is not None and d.supplier_confidence is not None else None,
+            "Hinweis": MESSAGES.get(d.error, d.error) if d.error else "",
             "Hinzugefügt": d.added_at.replace("T", " ")[:16],
         } for d in reversed(documents)],
         column_config={"Sicherheit": st.column_config.ProgressColumn(
             "Sicherheit", min_value=0.0, max_value=1.0, format="percent")},
-        hide_index=True, use_container_width=True,
+        hide_index=True, width="stretch",
     )
 
 
@@ -110,6 +136,7 @@ def placeholder(title: str, text: str):
 st.set_page_config(page_title="telos", page_icon=":material/description:", layout="wide")
 st.markdown(CSS, unsafe_allow_html=True)
 st.logo(ROOT / "src" / "telos" / "ui" / "logo.svg")
+worker()                                            # starts once, keeps running
 st.navigation([
     st.Page(inbox_page, title="Eingang", icon=":material/inbox:", default=True),
     st.Page(placeholder("Prüfen", "unsichere Dokumente bestätigen."),

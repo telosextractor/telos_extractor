@@ -63,6 +63,10 @@ def main() -> None:
     p.add_argument("--inbox", type=Path, default=DEFAULT_INBOX)
     p.add_argument("--model", type=Path, default=DEFAULT_MODEL)
 
+    p = sub.add_parser("worker", help="process the dashboard queue (data/private/telos.db)")
+    p.add_argument("--llm", help="Ollama model, default $TELOS_MODEL or qwen3:30b-a3b")
+    p.add_argument("--once", action="store_true", help="work off the queue, then exit")
+
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -185,6 +189,18 @@ def main() -> None:
             print(json.dumps(result.as_dict(), ensure_ascii=False), flush=True)
 
         InboxWatcher(args.inbox, handle).run()
+
+    elif args.command == "worker":
+        from telos.extraction.llm_extractor import LLMExtractor
+        from telos.service import TelosService
+        from telos.worker import Worker
+        service = TelosService(Path("."), extractor=LLMExtractor(model=args.llm))
+        worker = Worker(service)
+        if args.once:
+            service.recover()
+            print(f"processed {worker.run_pending()} documents")
+        else:
+            worker.run()
 
 
 if __name__ == "__main__":
