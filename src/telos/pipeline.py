@@ -51,9 +51,12 @@ def process_document(path: Path, classifier: DocumentClassifier,
 def process_text(text: str, name: str, classifier: DocumentClassifier,
                  extractor: LLMExtractor | None = None,
                  min_confidence: float = 0.5,
-                 cache_dir: Path | None = None) -> ProcessedDocument:
-    """Same as process_document, for text that was already read from the PDF."""
-    prediction = classifier.predict(text)
+                 cache_dir: Path | None = None,
+                 prediction: Prediction | None = None) -> ProcessedDocument:
+    """Same as process_document, for text that was already read from the PDF.
+    A given prediction (confirmed by a person) replaces the classifier."""
+    if prediction is None:
+        prediction = classifier.predict(text)
     if prediction.document_type is DocumentType.UNKNOWN or min(
             prediction.type_confidence, prediction.supplier_confidence) < min_confidence:
         raise NeedsReviewError(f"{name}: {prediction}", prediction)

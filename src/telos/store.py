@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS documents (
     order_number        TEXT,
     payload             TEXT,
     error               TEXT,
+    confirmed           INTEGER NOT NULL DEFAULT 0,
     added_at            TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -91,11 +92,13 @@ class DocumentRecord:
     error: str | None            # code, e.g. LLM_UNAVAILABLE
     added_at: str
     updated_at: str
+    confirmed: bool = False      # type and supplier confirmed by a person
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "DocumentRecord":
         data = dict(row)
         data["status"] = Status(data["status"])
+        data["confirmed"] = bool(data.get("confirmed", 0))
         return cls(**data)
 
 
@@ -126,6 +129,10 @@ class Store:
         conn = sqlite3.connect(self.db_path)      # executescript manages its own transaction
         try:
             conn.executescript(SCHEMA)
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
+            if "confirmed" not in columns:            # databases created before it existed
+                conn.execute("ALTER TABLE documents ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+                conn.commit()
         finally:
             conn.close()
 
@@ -222,6 +229,15 @@ class Store:
                 (Status(status).value, document_type, type_confidence, supplier,
                  supplier_confidence, document_number, order_number, payload, error,
                  _now(), doc_id))
+
+    def confirm(self, doc_id: int, document_type: str, supplier: str) -> None:
+        """A person set type and supplier: queue the document again with them."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE documents SET status = ?, document_type = ?, supplier = ?, "
+                "type_confidence = 1.0, supplier_confidence = 1.0, confirmed = 1, "
+                "error = NULL, updated_at = ? WHERE id = ?",
+                (Status.QUEUED.value, document_type, supplier, _now(), doc_id))
 
     def requeue(self, doc_id: int) -> None:
         with self._connect() as conn:

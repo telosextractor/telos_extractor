@@ -7,6 +7,7 @@ classifier decides by keywords, the LLM is a stub – no Ollama, no real PDFs.
 import json
 import time
 import urllib.error
+from decimal import Decimal
 
 import pytest
 
@@ -182,3 +183,41 @@ def test_run_pending_returns_count(tmp_path):
 def test_error_codes(error, code):
     from telos.service import _error_code
     assert _error_code(error) == code
+
+
+# ---------- viewing ----------
+
+MINIMAL_PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+               b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+               b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\n"
+               b"trailer<</Root 1 0 R>>\n%%EOF")
+
+
+def test_extracted_invoice_is_shown_as_flat_lines(tmp_path):
+    from telos.service import document_lines
+    service = make_service(tmp_path)
+    record, _ = service.add_document(pdf("Rechnung R1"), "rechnung.pdf")
+    assert service.extracted_document(record.id) is None          # not processed yet
+    service.process_next()
+    invoice = service.extracted_document(record.id)
+    assert invoice.document_number == "R1"
+    [line] = document_lines(invoice)
+    assert line["order_number"] == "2609999" and line["supplier_article_number"] == "4711"
+    assert line["net_amount"] == Decimal("45")
+
+
+def test_order_lines_carry_no_block(tmp_path):
+    from telos.service import document_lines
+    service = make_service(tmp_path)
+    record, _ = service.add_document(pdf(ORDER), "bestellung.pdf")
+    service.process_next()
+    lines = document_lines(service.extracted_document(record.id))
+    assert [line["supplier_article_number"] for line in lines] == ["4711", "4712"]
+
+
+def test_original_and_page_images(tmp_path):
+    service = make_service(tmp_path)
+    record, _ = service.add_document(MINIMAL_PDF, "leer.pdf")
+    assert service.document_file(record.id) == MINIMAL_PDF
+    [page] = service.document_pages(record.id, resolution=36)
+    assert page.startswith(b"\x89PNG")

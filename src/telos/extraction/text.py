@@ -1,5 +1,6 @@
-"""Read the text layer of a PDF."""
+"""Read the text layer of a PDF, render its pages for viewing."""
 
+import io
 from pathlib import Path
 
 import pdfplumber
@@ -21,3 +22,14 @@ def extract_text(path: Path) -> str:
     if not text.strip():
         raise NoTextLayerError(str(path))
     return text
+
+
+def render_pages(path: Path, resolution: int = 110) -> list[bytes]:
+    """Every page as PNG (for the dashboard preview, no extra dependency)."""
+    images = []
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            buffer = io.BytesIO()
+            page.to_image(resolution=resolution).original.save(buffer, format="PNG")
+            images.append(buffer.getvalue())
+    return images
