@@ -24,6 +24,7 @@ PDF → extraction/text.py           text layer (pdfplumber, x_tolerance=1.5)
 pipeline.py      one document: text → classify → extract
 inbox/watcher.py folder watcher: processed/ · review/ · failed/
 evaluation.py    extraction quality against ground truth
+extraction/regex_baseline.py  regex profiles per layout, baseline for the evaluation
 __main__.py      CLI only (no logic): train, evaluate, classify, extract, match,
                  label, watch, eval-extraction, eval-compare
 models.py        Pydantic data model (Layer A: documents, Layer B: findings)
