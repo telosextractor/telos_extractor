@@ -93,6 +93,7 @@ python -m telos extract path/to/file.pdf   # classify + extract (Ollama)
 python -m telos label path/to/file.pdf invoice <supplier>   # confirm + retrain
 python -m telos match path/to/invoice.pdf --docs data/private [--with-confirmations]
 python -m telos eval-extraction --llm gemma4:26b   # vs. data/private/ground_truth
+python -m telos eval-extraction --regex          # rule-based baseline (layout profiles)
 python -m telos eval-compare                     # table of all evaluated models
 python -m telos watch --extract            # inbox: data/inbox/
 ```
