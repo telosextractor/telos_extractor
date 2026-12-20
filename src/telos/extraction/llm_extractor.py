@@ -298,11 +298,7 @@ class LLMExtractor:
             if cache is not None:
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 cache.write_text(raw.model_dump_json(indent=1), encoding="utf-8")
-        enriched = clean(raw)
-        for rule in (reconcile_totals, fill_missing_references, add_alternative_numbers):
-            enriched = rule(enriched, text)
-        enriched = reconcile_quantities(enriched)
-        return to_document(enriched, doc_type, supplier, source_file)
+        return to_document(postprocess(raw, text), doc_type, supplier, source_file)
 
 
 TOTAL_WORDS = re.compile(r"^\s*(total|gesamt|summe|subtotal|zwischensumme|übertrag)\b", re.IGNORECASE)
@@ -361,6 +357,14 @@ def _printed(amount: float, text: str) -> bool:
     grouped = f"{int(whole):,}".replace(",", "'")
     variants = {plain, f"{whole},{cents}", f"{grouped}.{cents}", f"{grouped.replace(chr(39), '’')}.{cents}"}
     return any(v in text for v in variants)
+
+
+def postprocess(raw: ExtractedDocument, text: str) -> ExtractedDocument:
+    """Knowledge-based post-processing, identical for every extractor."""
+    e = clean(raw)
+    for rule in (reconcile_totals, fill_missing_references, add_alternative_numbers):
+        e = rule(e, text)
+    return reconcile_quantities(e)
 
 
 def reconcile_quantities(e: ExtractedDocument) -> ExtractedDocument:

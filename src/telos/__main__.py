@@ -44,6 +44,7 @@ def main() -> None:
 
     p = sub.add_parser("eval-extraction", help="measure LLM extraction against ground truth")
     p.add_argument("--llm", help="Ollama model, default $TELOS_MODEL or qwen3:30b-a3b")
+    p.add_argument("--regex", action="store_true", help="evaluate the regex baseline instead of an LLM")
     p.add_argument("--gt", type=Path, default=Path("data/private/ground_truth"))
     p.add_argument("--docs", type=Path, default=Path("data/private"))
     p.add_argument("--only", help="only files whose name contains this text")
@@ -141,7 +142,11 @@ def main() -> None:
         from telos.extraction.text import extract_text
         from telos.models import DocumentType
 
-        extractor = LLMExtractor(model=args.llm)
+        if args.regex:
+            from telos.extraction.regex_baseline import RegexExtractor
+            extractor = RegexExtractor()
+        else:
+            extractor = LLMExtractor(model=args.llm)
         scores = []
         for gt_file in sorted(args.gt.glob("*.json")):
             if args.only and args.only.lower() not in gt_file.name.lower():
@@ -158,7 +163,8 @@ def main() -> None:
                 scores.append(score_failure(gt, pdf.name, type(error).__name__, time.monotonic() - started))
                 continue
             seconds = time.monotonic() - started
-            scores.append(score_document(doc, gt, pdf.name, None if seconds < 1 else seconds))
+            cached = not args.regex and seconds < 1
+            scores.append(score_document(doc, gt, pdf.name, None if cached else seconds))
         summary = summarize(scores, extractor.model)
         save(summary, Path("data/private/eval") / f"{extractor.model.replace(':', '_')}.json")
         print(render_summary(summary))

@@ -140,7 +140,8 @@ def render_summary(summary: dict) -> str:
     for s in summary["per_document"]:
         lines = f"{s['lines_tp']}/{s['lines_expected']}" if s["lines_expected"] else "–"
         blocks = f"{s['blocks_tp']}/{s['blocks_expected']}" if s["blocks_expected"] else "–"
-        secs = f"{s['seconds']:.0f}s" if s["seconds"] is not None else "Cache"
+        secs = (f"{s['seconds']:.2f}s" if s["seconds"] is not None and s["seconds"] < 1
+                else f"{s['seconds']:.0f}s" if s["seconds"] is not None else "Cache")
         if any(e.startswith("EXTRACTION_FAILED") for e in s["errors"]):
             secs += " ABBRUCH " + s["errors"][0].split(":", 1)[1]
         rows.append(f"  {s['file'][:44]:44} Kopf {s['header_correct']}/{s['header_total']}  "
