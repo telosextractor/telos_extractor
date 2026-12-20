@@ -2,8 +2,8 @@
 
 import streamlit as st
 
-from telos.service import (ApprovalBlockedError, CommentRequiredError, InvoiceOverview,
-                           missing_orders, sorted_findings)
+from telos.service import (ApprovalBlockedError, ApproverRequiredError, CommentRequiredError,
+                           InvoiceOverview, missing_orders, sorted_findings)
 from telos.ui.common import (INVOICE_STATE, findings_table, fmt, fmt_date, pdf_panel,
                              service)
 
@@ -100,6 +100,8 @@ def approval_section(item: InvoiceOverview) -> None:
     st.markdown("**Freigabe**")
     if item.approval is not None:
         text = f"Freigegeben am {fmt_date(item.approval.approved_at)} (UTC)"
+        if item.approval.approved_by:
+            text += f" von {item.approval.approved_by}"
         if item.approval.override:
             text += " trotz Fehler"
         if item.approval.comment:
@@ -118,16 +120,23 @@ def approval_section(item: InvoiceOverview) -> None:
     comment = st.text_area("Kommentar" + (" (Pflicht bei Freigabe trotz Fehler)" if has_errors
                                           else " (optional)"),
                            key=f"comment_{invoice_id}", disabled=has_errors and not override)
-    disabled = has_errors and (not override or not comment.strip())
+    # Remembered for the next invoice of this session under a key without widget
+    approved_by = st.text_input("Freigegeben durch", value=st.session_state.get("approver", ""),
+                                key=f"approver_{invoice_id}", placeholder="Name")
+    disabled = not approved_by.strip() or (has_errors and (not override or not comment.strip()))
     if st.button("Freigeben", type="primary", icon=":material/done_all:", disabled=disabled,
                  key=f"approve_{invoice_id}"):
         try:
-            service().approve(invoice_id, comment=comment, override=override)
+            service().approve(invoice_id, approved_by, comment=comment, override=override)
         except ApprovalBlockedError:
             st.error("Die Rechnung hat Fehler. Freigabe nur mit «Trotz Fehler freigeben».")
             return
         except CommentRequiredError:
             st.error("Bei Freigabe trotz Fehler ist ein Kommentar Pflicht.")
             return
+        except ApproverRequiredError:
+            st.error("Bitte angeben, wer die Rechnung freigibt.")
+            return
+        st.session_state["approver"] = approved_by.strip()
         st.toast(f"Rechnung {item.invoice.document_number} freigegeben, Mengen gebucht")
         st.rerun()

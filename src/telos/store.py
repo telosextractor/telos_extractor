@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     invoice_id  INTEGER PRIMARY KEY REFERENCES documents (id) ON DELETE CASCADE,
     approved_at TEXT NOT NULL,
     override    INTEGER NOT NULL,
-    comment     TEXT
+    comment     TEXT,
+    approved_by TEXT
 );
 
 CREATE TABLE IF NOT EXISTS bookings (
@@ -116,6 +117,7 @@ class ApprovalRecord:
     approved_at: str
     override: bool
     comment: str | None
+    approved_by: str | None = None      # None: approved before names were recorded
 
 
 def _now() -> str:
@@ -132,6 +134,10 @@ class Store:
             columns = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
             if "confirmed" not in columns:            # databases created before it existed
                 conn.execute("ALTER TABLE documents ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+                conn.commit()
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(approvals)")}
+            if "approved_by" not in columns:
+                conn.execute("ALTER TABLE approvals ADD COLUMN approved_by TEXT")
                 conn.commit()
         finally:
             conn.close()
@@ -291,7 +297,8 @@ class Store:
 
     def approve(self, invoice_id: int,
                 decide: Callable[[dict[LedgerKey, Decimal]], dict[LedgerKey, Decimal]],
-                *, override: bool = False, comment: str | None = None) -> dict[LedgerKey, Decimal]:
+                *, override: bool = False, comment: str | None = None,
+                approved_by: str | None = None) -> dict[LedgerKey, Decimal]:
         """Approve an invoice and book its quantities in one transaction.
 
         `decide` receives the current ledger (without this invoice) and returns
@@ -302,8 +309,9 @@ class Store:
             if conn.execute("SELECT 1 FROM approvals WHERE invoice_id = ?", (invoice_id,)).fetchone():
                 raise AlreadyApprovedError(invoice_id)
             bookings = decide(self._ledger(conn, invoice_id))
-            conn.execute("INSERT INTO approvals (invoice_id, approved_at, override, comment) "
-                         "VALUES (?, ?, ?, ?)", (invoice_id, _now(), int(override), comment))
+            conn.execute("INSERT INTO approvals (invoice_id, approved_at, override, comment, approved_by) "
+                         "VALUES (?, ?, ?, ?, ?)",
+                         (invoice_id, _now(), int(override), comment, approved_by))
             conn.executemany(
                 "INSERT INTO bookings (invoice_id, order_number, order_position, quantity) "
                 "VALUES (?, ?, ?, ?)",
@@ -322,12 +330,14 @@ class Store:
             row = conn.execute("SELECT * FROM approvals WHERE invoice_id = ?", (invoice_id,)).fetchone()
         if row is None:
             return None
-        return ApprovalRecord(row["invoice_id"], row["approved_at"], bool(row["override"]), row["comment"])
+        return ApprovalRecord(row["invoice_id"], row["approved_at"], bool(row["override"]),
+                              row["comment"], row["approved_by"])
 
     def list_approvals(self) -> list[ApprovalRecord]:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM approvals ORDER BY invoice_id").fetchall()
-        return [ApprovalRecord(r["invoice_id"], r["approved_at"], bool(r["override"]), r["comment"])
+        return [ApprovalRecord(r["invoice_id"], r["approved_at"], bool(r["override"]), r["comment"],
+                               r["approved_by"])
                 for r in rows]
 
     def bookings(self, invoice_id: int) -> dict[LedgerKey, Decimal]:

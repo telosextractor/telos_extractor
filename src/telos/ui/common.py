@@ -64,6 +64,11 @@ def worker() -> Worker:
     return Worker(service()).start()
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def llm_available() -> bool:
+    return service().llm_available()
+
+
 def fmt(value) -> str:
     return "–" if value is None or value == "" else str(value)
 

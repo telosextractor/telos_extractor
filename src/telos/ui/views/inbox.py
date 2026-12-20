@@ -4,8 +4,8 @@ import streamlit as st
 
 from telos.service import NotAPdfError
 from telos.store import Status
-from telos.ui.common import (STATUS_LABEL, document_detail, fmt_date, message, service,
-                             type_label, worker)
+from telos.ui.common import (STATUS_LABEL, document_detail, fmt_date, llm_available, message,
+                             service, type_label, worker)
 
 
 def page() -> None:
@@ -46,6 +46,10 @@ def document_list(was_busy: bool) -> None:
         st.rerun(scope="app")                       # stop polling
     if not worker().alive:
         st.error("Die Hintergrundverarbeitung läuft nicht. Bitte die App neu starten.")
+    if not llm_available():
+        st.warning("Ollama ist nicht erreichbar. Bestellungen und bereits gelesene Dokumente "
+                   "funktionieren weiterhin, neue Lieferantendokumente schlagen fehl.",
+                   icon=":material/cloud_off:")
     counts = {s: sum(d.status is s for d in documents) for s in Status}
     for col, s in zip(st.columns(len(Status)), Status):
         col.metric(STATUS_LABEL[s], counts[s])

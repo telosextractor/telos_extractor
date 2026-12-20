@@ -8,8 +8,8 @@ from decimal import Decimal
 import pytest
 
 from telos.models import DocumentType, Severity
-from telos.service import (ApprovalBlockedError, CommentRequiredError, InvalidLabelError,
-                           missing_orders, sorted_findings)
+from telos.service import (ApprovalBlockedError, ApproverRequiredError, CommentRequiredError,
+                           InvalidLabelError, missing_orders, sorted_findings)
 from telos.store import Status
 from tests.test_extraction import ORDER
 from tests.test_worker import make_service, pdf
@@ -42,7 +42,7 @@ def test_invoice_is_matched_once_its_order_arrives(service):
 def test_approval_books_quantities_and_shows_in_order_overview(service):
     add(service, ORDER, "bestellung.pdf")
     invoice = add(service, "Rechnung R1", "rechnung.pdf")
-    service.approve(invoice.id)
+    service.approve(invoice.id, "Tester")
     assert service.store.bookings(invoice.id) == {("2609999", "1"): Decimal("100")}
     [overview] = service.orders()
     first, second = overview.positions
@@ -55,25 +55,35 @@ def test_approval_books_quantities_and_shows_in_order_overview(service):
 def test_second_invoice_for_same_quantity_needs_override_and_comment(service):
     add(service, ORDER, "bestellung.pdf")
     first = add(service, "Rechnung R1", "r1.pdf")
-    service.approve(first.id)
+    service.approve(first.id, "Tester")
     second = add(service, "Rechnung R1 Kopie", "r2.pdf")
     assert "QUANTITY_OVER_ORDERED" in codes(service.match_result(second.id))
     with pytest.raises(ApprovalBlockedError):
-        service.approve(second.id)
+        service.approve(second.id, "Tester")
     with pytest.raises(CommentRequiredError):
-        service.approve(second.id, override=True, comment="  ")
-    service.approve(second.id, override=True, comment="Nachlieferung, mit Einkauf geklärt")
+        service.approve(second.id, "Tester", override=True, comment="  ")
+    service.approve(second.id, "Tester", override=True, comment="Nachlieferung, mit Einkauf geklärt")
     approval = service.approval(second.id)
     assert approval.override and approval.comment.startswith("Nachlieferung")
     stats = service.statistics()
     assert (stats.approved, stats.approved_with_override) == (2, 1)
 
 
+def test_approval_records_who_approved(service):
+    add(service, ORDER, "bestellung.pdf")
+    invoice = add(service, "Rechnung R1", "rechnung.pdf")
+    with pytest.raises(ApproverRequiredError):
+        service.approve(invoice.id, "  ")
+    assert service.approval(invoice.id) is None and service.store.ledger() == {}
+    service.approve(invoice.id, " Tester ")
+    assert service.approval(invoice.id).approved_by == "Tester"
+
+
 def test_revoke_frees_the_quantity_again(service):
     add(service, ORDER, "bestellung.pdf")
     first = add(service, "Rechnung R1", "r1.pdf")
     second = add(service, "Rechnung R1 Kopie", "r2.pdf")
-    service.approve(first.id)
+    service.approve(first.id, "Tester")
     service.rematch_open()
     assert not service.match_result(second.id).approved
     assert service.revoke(first.id)
@@ -84,7 +94,7 @@ def test_revoke_frees_the_quantity_again(service):
 def test_findings_errors_first_grouped_by_order(service):
     invoice = add(service, "Rechnung R1", "rechnung.pdf")
     add(service, ORDER, "bestellung.pdf")
-    service.approve(invoice.id)
+    service.approve(invoice.id, "Tester")
     duplicate = add(service, "Rechnung R1 Kopie", "r2.pdf")
     ordered = sorted_findings(service.match_result(duplicate.id).findings)
     assert ordered[0].severity is Severity.ERROR

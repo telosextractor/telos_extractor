@@ -4,7 +4,9 @@ Synthetic documents: the «PDF» carries its text after the header, a fake
 classifier decides by keywords, the LLM is a stub – no Ollama, no real PDFs.
 """
 
+import http.server
 import json
+import threading
 import time
 import urllib.error
 from decimal import Decimal
@@ -221,3 +223,22 @@ def test_original_and_page_images(tmp_path):
     assert service.document_file(record.id) == MINIMAL_PDF
     [page] = service.document_pages(record.id, resolution=36)
     assert page.startswith(b"\x89PNG")
+
+
+def test_llm_available_reflects_whether_ollama_answers(tmp_path):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/api/version" else 404)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = f"http://127.0.0.1:{server.server_port}"
+    service = TelosService(tmp_path, extractor=LLMExtractor(model="stub", host=host))
+    assert service.llm_available()
+    server.shutdown()
+    server.server_close()
+    assert not service.llm_available()

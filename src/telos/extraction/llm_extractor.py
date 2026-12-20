@@ -21,6 +21,7 @@ Configuration (environment):
 """
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -225,6 +226,14 @@ class LLMExtractor:
             self.host = "http://" + self.host
         self._chat = chat
         self.parallel = max(1, parallel)
+
+    def reachable(self, timeout: float = 2) -> bool:
+        """Does the Ollama server answer? Does not load or check the model."""
+        try:
+            with urllib.request.urlopen(f"{self.host}/api/version", timeout=timeout):
+                return True
+        except (OSError, ValueError, http.client.HTTPException):
+            return False
 
     def _ask(self, label: str, prompt: str, schema: type[BaseModel]):
         log.info("LLM_START %s model=%s chars=%d", label, self.model, len(prompt))

@@ -52,6 +52,10 @@ class CommentRequiredError(ValueError):
     code = "COMMENT_REQUIRED"
 
 
+class ApproverRequiredError(ValueError):
+    code = "APPROVER_REQUIRED"
+
+
 class InvalidLabelError(ValueError):
     code = "INVALID_LABEL"
 
@@ -137,6 +141,10 @@ class TelosService:
         if self._extractor is None:
             self._extractor = LLMExtractor()
         return self._extractor
+
+    def llm_available(self) -> bool:
+        """Is Ollama reachable? Orders and cached documents work without it."""
+        return self.extractor.reachable()
 
     # ---------- queue ----------
 
@@ -320,11 +328,15 @@ class TelosService:
         return MatchContext(orders=orders, confirmations=confirmations,
                             delivery_notes=notes, ledger=ledger)
 
-    def approve(self, invoice_id: int, comment: str | None = None,
+    def approve(self, invoice_id: int, approved_by: str, comment: str | None = None,
                 override: bool = False) -> MatchResult:
         """Approve and book in one transaction, matched again against the ledger
-        at that moment. With errors only as override with a comment."""
+        at that moment. With errors only as override with a comment. The name of
+        the approving person is always stored (as entered, there is no login)."""
         invoice = self._invoice(invoice_id)
+        approved_by = approved_by.strip()
+        if not approved_by:
+            raise ApproverRequiredError(invoice_id)
         comment = (comment or "").strip() or None
         has_errors = not self.match(invoice_id).approved
         if has_errors and not override:
@@ -340,7 +352,8 @@ class TelosService:
             results.append(result)
             return _bookings(result)
 
-        self.store.approve(invoice_id, decide, override=has_errors, comment=comment)
+        self.store.approve(invoice_id, decide, override=has_errors, comment=comment,
+                           approved_by=approved_by)
         result = results[0]
         self.store.save_match(invoice_id, result.model_dump_json(), result.approved)
         return result

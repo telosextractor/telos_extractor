@@ -1,5 +1,6 @@
 """SQLite storage: queue, match results, approvals and ledger."""
 
+import sqlite3
 import threading
 from decimal import Decimal as D
 
@@ -140,6 +141,22 @@ def test_revoke_removes_approval_and_bookings(store):
     assert store.revoke(inv.id)
     assert store.get_approval(inv.id) is None and store.ledger() == {}
     assert not store.revoke(inv.id)
+
+
+def test_approvals_from_before_names_were_recorded_stay_readable(tmp_path):
+    path = tmp_path / "telos.db"
+    old = Store(path)
+    first, second = add(old, "r1.pdf"), add(old, "r2.pdf")
+    old.approve(first.id, lambda ledger: {("2601000", "1"): D("1")})
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE approvals DROP COLUMN approved_by")
+    conn.commit()
+    conn.close()
+    store = Store(path)
+    assert store.get_approval(first.id).approved_by is None
+    assert store.ledger() == {("2601000", "1"): D("1")}
+    store.approve(second.id, lambda ledger: {}, approved_by="Tester")
+    assert [a.approved_by for a in store.list_approvals()] == [None, "Tester"]
 
 
 def test_data_survives_reopening(tmp_path):
