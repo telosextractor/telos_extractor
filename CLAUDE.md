@@ -75,5 +75,5 @@ invoice) but cached in `data/private/cache/` – the second run is instant.
 - Prices are compared as net price per unit (amount ÷ quantity).
 - Order numbers have 7 digits (`TELOS_ORDER_PATTERN`); other numbers in that field
   are treated as missing on purpose.
-- `MatchResult.bookings` are quantities to book **after** approval; there is no
-  persistent ledger yet (see `docs/dashboard-briefing.md`).
+- `MatchResult.bookings` are quantities to book **after** approval; the
+  persistent ledger is `bookings` in `store.py`, written only by `TelosService.approve`.
