@@ -96,6 +96,26 @@ def test_unconfirmed_postage_is_notice_confirmed_is_silent():   # Forrer: Porto 
                                                  confirmations={"2601000": ab}))) == []
 
 
+def test_postage_on_invoice_level_is_checked_too():     # real case: postage below the blocks, not on the AB
+    inv = invoice([block([art("4711", 10, "2.00"), art("4712", 5, "10.00")])], charges=[charge("Porto", "19.50")])
+    ab = OrderConfirmation(document_number="AB1", document_date=DAY, supplier=SUP, order_number="2601000",
+                           lines=[art("4711", 10, "2.00"), art("4712", 5, "10.00")])
+    r = match_invoice(inv, MatchContext(orders={"2601000": order()}, confirmations={"2601000": ab}))
+    assert codes(r) == ["CHARGE_NOT_CONFIRMED"] and r.approved
+    assert r.findings[0].actual == "Porto 19.50"
+
+    ab.lines.append(charge("Porto", "19.50"))
+    assert codes(match_invoice(inv, MatchContext(orders={"2601000": order()},
+                                                 confirmations={"2601000": ab}))) == []
+
+
+def test_invoice_level_charge_may_be_confirmed_by_any_of_its_orders():
+    other = order("2601001", [art("5000", 1, "5.00", "1"), charge("Fracht", "30.00")])
+    inv = invoice([block([art("4711", 10, "2.00"), art("4712", 5, "10.00")]),
+                   block([art("5000", 1, "5.00")], number="2601001")], charges=[charge("Fracht", "30.00")])
+    assert codes(match_invoice(inv, MatchContext(orders={"2601000": order(), "2601001": other}))) == []
+
+
 def test_unknown_order_and_wrong_total():
     r = match_invoice(invoice([block([art("4711", 10, "2.00")], number="2609999")], net="99.00"),
                       MatchContext(orders={"2601000": order()}))

@@ -250,6 +250,14 @@ def match_invoice(invoice: Invoice, ctx: MatchContext) -> MatchResult:
                                              expected=delivered.quantity if delivered else 0,
                                              actual=line.quantity))
 
+    # Charges on invoice level belong to no block: any order of this invoice may confirm them
+    for line in invoice.charges:
+        if line.line_type is LineType.CHARGE and line.net_amount and not any(
+                _charge_confirmed(line, order, ctx.confirmations.get(number))
+                for number, order in touched.items()):
+            findings.append(_finding("CHARGE_NOT_CONFIRMED", NOTICE, line=line,
+                                     actual=f"{line.description} {line.net_amount}"))
+
     # Open order lines of the orders this invoice touches
     for number, order in touched.items():
         ab = ctx.confirmations.get(number)
