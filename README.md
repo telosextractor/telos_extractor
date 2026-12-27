@@ -53,6 +53,7 @@ Later, a mail connector can fill the same inbox folder.
 
 - [`docs/ist-prozess.md`](docs/ist-prozess.md) – current manual process (BPMN)
 - [`docs/abgleich-modell.md`](docs/abgleich-modell.md) – target matching model, rules and error codes
+- [`docs/dashboard-plan.md`](docs/dashboard-plan.md) – dashboard: storage, service layer, worker, pages
 
 ## Project structure
 
@@ -60,7 +61,12 @@ Later, a mail connector can fill the same inbox folder.
 src/telos/
 ├── models.py     data model (documents, lines, findings)
 ├── pipeline.py   processing of one document
-├── __main__.py   command line (train, evaluate, classify, watch)
+├── evaluation.py extraction quality against ground truth
+├── service.py    everything the dashboard calls (queue, review, matching, approval)
+├── store.py      SQLite: documents, match results, approvals, booked quantities
+├── worker.py     background processing of the document queue
+├── __main__.py   command line (train, match, worker, eval-extraction, …)
+├── ui/           Streamlit dashboard (rendering only)
 ├── inbox/        folder watcher
 ├── extraction/   ML: PDF text, classification, extraction
 └── rules/        knowledge base: matching rules
@@ -111,10 +117,39 @@ classifier (human in the loop).
 
 Run from the repository root with `PYTHONPATH=src` or after `pip install -e .`.
 
+## Dashboard
+
+```bash
+streamlit run src/telos/ui/app.py          # opens http://localhost:8501
+```
+
+| Page | Purpose |
+|---|---|
+| Eingang | upload PDFs or import `data/inbox/`, follow the processing status |
+| Prüfen | confirm type and supplier of uncertain documents; the classifier is retrained |
+| Abgleich | errors and notices per invoice, approve or withdraw an approval |
+| Bestellungen | ordered, confirmed, invoiced and open quantity per order line |
+| Auswertung | approval rate, most frequent findings, model comparison |
+
+Uploaded documents are processed by a background worker that starts with the
+dashboard. `python -m telos worker` runs the same queue without the dashboard.
+Classification needs a trained classifier (`python -m telos train`).
+
+Every approval requires the name of the approving person (as entered, there is
+no login). An invoice with errors can only be approved with an explicit
+override and a comment. Approved quantities are booked, so a later invoice
+for the same order line is checked against what is still open.
+
+Without Ollama the dashboard shows a notice: purchase orders and cached
+documents still work, new supplier documents fail and can be retried later.
+Set `TELOS_MODEL` to the model the cache was created with, otherwise cached
+answers are not found.
+
 ## Data privacy
 
 All processing runs locally. Real supplier documents are excluded via
-`.gitignore`; the repository only contains anonymised or synthetic samples.
+`.gitignore`, as are uploads and the dashboard database (`data/private/`).
+The tests use synthetic documents only.
 
 ## Status
 
@@ -124,7 +159,8 @@ All processing runs locally. Real supplier documents are excluded via
 - [x] Inbox watcher
 - [x] Classification (document type, supplier)
 - [x] Purchase order parser
-- [ ] LLM extraction (prototype done, model comparison open)
+- [x] LLM extraction
 - [x] Rule engine (all codes from docs/abgleich-modell.md + UNIT_NOT_COMPARABLE)
 - [x] Evaluation framework (ground truth, header/block/line metrics)
-- [ ] Model comparison
+- [x] Model comparison (four LLMs and a regex baseline, `eval-compare`)
+- [x] Dashboard (inbox, review, matching and approval, orders, statistics)

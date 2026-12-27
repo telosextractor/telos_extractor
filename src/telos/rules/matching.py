@@ -298,3 +298,39 @@ def match_confirmation(ab: OrderConfirmation, order: PurchaseOrder,
                                     supplier_article_number=line.supplier_article_number,
                                     expected=str(round(b, 4)), actual=str(round(a, 4))))
     return findings
+
+
+@dataclass
+class PositionStatus:
+    """One order position: ordered · confirmed (AB) · invoiced (approved) · open."""
+    position: str | None
+    supplier_article_number: str | None
+    description: str
+    unit: str | None
+    ordered: Decimal
+    confirmed: Decimal | None        # None: no AB, or the AB does not list the article
+    invoiced: Decimal
+    open: Decimal                    # confirmed quantity if known, else ordered, minus invoiced
+
+
+def order_status(order: PurchaseOrder, ab: OrderConfirmation | None,
+                 ledger: dict[tuple[str, str], Decimal]) -> list[PositionStatus]:
+    """Same reference as match_invoice: the AB quantity counts where it exists."""
+    rows = []
+    for ordered in order.lines:
+        if ordered.line_type is not LineType.ARTICLE:
+            continue
+        confirmed = _find_line(ab, ordered) if ab else None
+        reference = confirmed or ordered
+        invoiced = ledger.get((order.document_number, ordered.position), Decimal(0))
+        rows.append(PositionStatus(
+            position=ordered.position,
+            supplier_article_number=ordered.supplier_article_number,
+            description=ordered.description,
+            unit=ordered.unit,
+            ordered=ordered.quantity or Decimal(0),
+            confirmed=confirmed.quantity if confirmed else None,
+            invoiced=invoiced,
+            open=(reference.quantity or Decimal(0)) - invoiced,
+        ))
+    return rows
