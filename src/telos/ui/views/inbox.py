@@ -72,13 +72,9 @@ def document_list(was_busy: bool) -> None:
             "Status": STATUS_LABEL[d.status],
             "Typ": type_label(d.document_type),
             "Lieferant": d.supplier or "–",
-            "Sicherheit": min(d.type_confidence, d.supplier_confidence)
-            if d.type_confidence is not None and d.supplier_confidence is not None else None,
             "Hinweis": message(d.error),
             "Hinzugefügt": fmt_date(d.added_at),
         } for d in rows],
-        column_config={"Sicherheit": st.column_config.ProgressColumn(
-            "Sicherheit", min_value=0.0, max_value=1.0, format="percent")},
         hide_index=True, width="stretch",
         key="documents_table", on_select="rerun", selection_mode="single-row",
     )

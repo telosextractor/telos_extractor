@@ -119,12 +119,17 @@ def approval_section(item: InvoiceOverview) -> None:
         override = st.checkbox("Trotz Fehler freigeben", key=f"override_{invoice_id}")
     comment = st.text_area("Kommentar" + (" (Pflicht bei Freigabe trotz Fehler)" if has_errors
                                           else " (optional)"),
-                           key=f"comment_{invoice_id}", disabled=has_errors and not override)
+                           key=f"comment_{invoice_id}")
     # Remembered for the next invoice of this session under a key without widget
     approved_by = st.text_input("Freigegeben durch", value=st.session_state.get("approver", ""),
                                 key=f"approver_{invoice_id}", placeholder="Name")
-    disabled = not approved_by.strip() or (has_errors and (not override or not comment.strip()))
-    if st.button("Freigeben", type="primary", icon=":material/done_all:", disabled=disabled,
+    todo = [text for text, needed in (
+        ("Häkchen «Trotz Fehler freigeben»", has_errors and not override),
+        ("Kommentar", has_errors and not comment.strip()),
+        ("Name bei «Freigegeben durch»", not approved_by.strip())) if needed]
+    if todo:
+        st.caption("Für die Freigabe fehlt noch: " + ", ".join(todo))
+    if st.button("Freigeben", type="primary", icon=":material/done_all:", disabled=bool(todo),
                  key=f"approve_{invoice_id}"):
         try:
             service().approve(invoice_id, approved_by, comment=comment, override=override)

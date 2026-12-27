@@ -72,7 +72,7 @@ Der vorhandene `InboxWatcher` bleibt für die CLI unverändert. Die App übernim
 
 | Seite | Inhalt |
 |---|---|
-| **Eingang** | Upload (mehrere PDFs), Knopf «Eingangsordner übernehmen», Tabelle mit Typ, Lieferant, Sicherheit als Balken, Status; Auto-Refresh, solange etwas läuft; Hinweis, wenn der Worker steht oder Ollama nicht erreichbar ist |
+| **Eingang** | Upload (mehrere PDFs), Knopf «Eingangsordner übernehmen», Tabelle mit Status, Typ, Lieferant (Sicherheit nur unter «Prüfen»); Auto-Refresh, solange etwas läuft; Hinweis, wenn der Worker steht oder Ollama nicht erreichbar ist |
 | **Prüfen** | PDF-Vorschau links, Dropdowns Typ/Lieferant rechts (Vorschlag vorausgewählt), «Bestätigen» → Modell lernt |
 | **Abgleich** | Rechnungsliste mit Ampel; Detail: Fehler vor Hinweisen, gruppiert nach Bestellung und Lieferblock, Soll/Ist nebeneinander, Upload-Hinweis bei `ORDER_NOT_FOUND`, Knöpfe «Neu abgleichen» und «Freigeben» |
 | **Bestellungen** | pro Bestellung und Position: bestellt · bestätigt · verrechnet · offen; AB-Befunde |
