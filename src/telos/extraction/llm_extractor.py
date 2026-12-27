@@ -400,7 +400,7 @@ def reconcile_quantities(e: ExtractedDocument) -> ExtractedDocument:
 
 def fill_missing_references(e: ExtractedDocument, text: str) -> ExtractedDocument:
     """Rule: if the whole document names exactly one order number (e.g. in the
-    header, SFS), every block without its own reference belongs to it."""
+    header), every block without its own reference belongs to it."""
     references = {m.group(2) for m in ORDER_REFERENCE.finditer(text)}
     if len(references) != 1:
         return e

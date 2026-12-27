@@ -84,7 +84,7 @@ def test_clean_removes_vat_line_duplicate_charge_and_fixes_net_total():
     assert [l.description for l in e.blocks[0].lines] == ["Kabel"]
     assert [l.description for l in e.charges] == ["Porto"]
     assert reconcile_totals(e, "Subtotal 167.50\nTotal CHF 181.05").net_total == 167.5
-    # inconsistent document (Forrer AB): gross − VAT is not printed → keep
+    # inconsistent document (real AB): gross − VAT is not printed → keep
     assert reconcile_totals(e, "Total Warenwert 148.00\nTotal CHF 181.05").net_total == 148
 
 
@@ -121,7 +121,7 @@ def test_collective_invoice_block_mode_one_call_per_block():
 
 
 def test_clean_drops_order_numbers_in_wrong_format():
-    # Heizmann blocks without «Ihre Referenz»: the model put VLS… or an article number there
+    # Real case: blocks without «Ihre Referenz»: the model put VLS… or an article number there
     from telos.extraction.llm_extractor import ExtractedDocument, clean
     blocks = [{"order_number": n, "delivery_note_number": None, "delivery_date": None, "lines": []}
               for n in ("2601449", "VLS0069062", "I-11/4BFF-F-DN32")]
@@ -132,7 +132,7 @@ def test_clean_drops_order_numbers_in_wrong_format():
 
 
 def test_alternative_numbers_from_same_text_line():
-    # Forrer AB: LLM took the order code column, the article number is next to it
+    # Real AB: LLM took the order code column, the article number is next to it
     from telos.extraction.llm_extractor import ExtractedDocument, add_alternative_numbers
     text = "1     EB-MSGR03-3000      3040387      08.10.2026     8.00 Stk    25.00    148.00\n"
     raw = ExtractedDocument.model_validate({
@@ -147,7 +147,7 @@ def test_alternative_numbers_from_same_text_line():
 
 
 def test_quantity_is_repaired_from_amount_and_price():
-    # Heizmann: «12/10 Stk 22.90 40% 137.40 1» – the LLM took the tax code 1 as quantity
+    # Real case: «12/10 Stk 22.90 40% 137.40 1» – the LLM took the tax code 1 as quantity
     from telos.extraction.llm_extractor import ExtractedDocument, reconcile_quantities
     raw = ExtractedDocument.model_validate({
         "document_number": "1", "document_date": None, "currency": None, "order_number": None,
@@ -160,7 +160,7 @@ def test_quantity_is_repaired_from_amount_and_price():
 
 
 def test_single_document_reference_fills_blocks():
-    # SFS: «Ihre Bestellung 2600570» only in the header, two delivery blocks
+    # Real case: «Ihre Bestellung 2600570» only in the header, two delivery blocks
     from telos.extraction.llm_extractor import ExtractedDocument, fill_missing_references
     raw = ExtractedDocument.model_validate({
         "document_number": "1", "document_date": None, "currency": None, "order_number": None,
@@ -188,7 +188,7 @@ def test_json_payload_tolerates_reasoning_models():
 
 
 def test_quantity_rule_keeps_correct_quantity_when_discount_is_missing():
-    # Forrer: «8 Stk 25.00 … 148.00», discount (26 %) not extracted → 148/25 = 5.92, not a whole quantity
+    # Real case: «8 Stk 25.00 … 148.00», discount (26 %) not extracted → 148/25 = 5.92, not a whole quantity
     from telos.extraction.llm_extractor import ExtractedDocument, reconcile_quantities
     raw = ExtractedDocument.model_validate({
         "document_number": "1", "document_date": None, "currency": None, "order_number": None,

@@ -58,7 +58,7 @@ def test_partial_delivery_and_open_line_are_notices():
     assert r.approved
 
 
-def test_unordered_article_blocks_approval():         # SFS: screws only on AB/invoice
+def test_unordered_article_blocks_approval():         # real case: screws only on AB/invoice
     r = match_invoice(invoice([block([art("4711", 10, "2.00"), art("9999", 200, "0.324")])]),
                       MatchContext(orders={"2601000": order()}))
     assert "LINE_NOT_ORDERED" in codes(r) and not r.approved
@@ -87,7 +87,7 @@ def test_price_is_checked_against_confirmation_first():
     assert codes(r) == ["PRICE_CHANGED_BY_SUPPLIER"] and r.approved
 
 
-def test_unconfirmed_postage_is_notice_confirmed_is_silent():   # Forrer: Porto 19.50
+def test_unconfirmed_postage_is_notice_confirmed_is_silent():   # real case: Porto 19.50
     inv = invoice([block([art("4711", 10, "2.00"), art("4712", 5, "10.00"), charge("Porto", "19.50")])])
     assert codes(match_invoice(inv, MatchContext(orders={"2601000": order()}))) == ["CHARGE_NOT_CONFIRMED"]
     ab = OrderConfirmation(document_number="AB1", document_date=DAY, supplier=SUP, order_number="2601000",
@@ -122,13 +122,13 @@ def test_unknown_order_and_wrong_total():
     assert codes(r) == ["ORDER_NOT_FOUND", "TOTAL_MISMATCH"]
 
 
-def test_missing_reference_is_resolved_via_article_numbers():   # Heizmann: only contact person
+def test_missing_reference_is_resolved_via_article_numbers():   # real case: only contact person
     b = DeliveryBlock(order_number=None, lines=[art("4712", 5, "10.00"), art("4711", 10, "2.00")])
     r = match_invoice(invoice([b]), MatchContext(orders={"2601000": order()}))
     assert codes(r) == ["ORDER_REFERENCE_MISSING"] and r.approved
 
 
-def test_unit_change_is_flagged_not_compared():           # Schwarz Stahl: m vs Stange
+def test_unit_change_is_flagged_not_compared():           # real case: m vs Stange
     o = order(lines=[art("3056147", 6, "7.00", "1", unit="m")])
     r = match_invoice(invoice([block([art("3056147", 1, "36.50", unit="STG")])]),
                       MatchContext(orders={"2601000": o}))
@@ -149,14 +149,14 @@ def test_confirmation_check_finds_extra_line_and_price_change():
     assert all(f.severity in (Severity.ERROR, Severity.NOTICE) for f in match_confirmation(ab, order()))
 
 
-def test_misread_unit_with_same_numbers_is_ignored():      # Festo hose: «M» read as «Stk»
+def test_misread_unit_with_same_numbers_is_ignored():      # real case, hose: «M» read as «Stk»
     o = order(lines=[art("197379", 50, "1.71", "1", unit="M")])
     r = match_invoice(invoice([block([art("197379", 50, "1.71", unit="Stk")])]),
                       MatchContext(orders={"2601000": o}))
     assert codes(r) == []
 
 
-def test_alternative_number_and_token_matching():          # Forrer AB: type code + article no.
+def test_alternative_number_and_token_matching():          # real AB: type code + article no.
     line = art("EB-MSGR03-3000", 10, "2.00")
     line.alternative_numbers = ["4711"]
     noisy = art("Y-STECKVERBIND. 4712 10.00", 5, "10.00")
@@ -164,7 +164,7 @@ def test_alternative_number_and_token_matching():          # Forrer AB: type cod
     assert codes(r) == []
 
 
-def test_exact_article_number_beats_shared_family_code():   # Heizmann: «CNV08» on several lines
+def test_exact_article_number_beats_shared_family_code():   # real case: «CNV08» on several lines
     a = art("492077", 2, "4.56", "1"); a.alternative_numbers = ["CNV08"]
     b = art("492079", 2, "4.92", "2"); b.alternative_numbers = ["CNV08"]
     o = order(lines=[a, b])
